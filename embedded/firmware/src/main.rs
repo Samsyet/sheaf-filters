@@ -38,5 +38,7 @@ fn main() -> ! {
         hprintln!("record {}: {} beats", name, count);
     }
     debug::exit(debug::EXIT_SUCCESS);
-    loop {}
+    loop {
+        cortex_m::asm::wfi();
+    }
 }
