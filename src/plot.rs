@@ -83,7 +83,13 @@ pub fn save_svg(
             y1 = y1.max(y);
         }
         let pad = ((y1 - y0) * 0.08).max(1e-9);
-        let (y0, y1) = (y0 - pad, y1 + pad);
+        // with a legend, keep a band above the data free for it
+        let top = if p.series.len() > 1 {
+            (y1 - y0) * 0.12 * p.series.len() as f64
+        } else {
+            0.0
+        };
+        let (y0, y1) = (y0 - pad, y1 + pad + top);
         let mut chart = ChartBuilder::on(area)
             .caption(&p.title, ("sans-serif", 17).into_font().color(&TEXT))
             .margin(14)

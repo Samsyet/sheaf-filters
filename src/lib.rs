@@ -39,8 +39,10 @@ pub mod periodic;
 #[cfg(feature = "plot")]
 pub mod plot;
 pub mod prng;
+pub mod qrs;
 pub mod realization;
 pub mod sheaf;
+pub mod wfdb;
 
 pub use complex::Complex;
 pub use filter_sheaf::{PaperOutputMap, TopologicalFilter};
