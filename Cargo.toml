@@ -54,3 +54,7 @@ required-features = ["plot"]
 [[example]]
 name = "noise_stress"
 required-features = ["plot"]
+
+[[example]]
+name = "network"
+required-features = ["plot"]

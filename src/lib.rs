@@ -35,6 +35,7 @@ pub mod filter_sheaf;
 pub mod irregular;
 pub mod linalg;
 pub mod lti;
+pub mod network;
 pub mod periodic;
 #[cfg(feature = "plot")]
 pub mod plot;
@@ -42,6 +43,7 @@ pub mod prng;
 pub mod qrs;
 pub mod realization;
 pub mod sheaf;
+pub mod sparse;
 pub mod wfdb;
 
 pub use complex::Complex;

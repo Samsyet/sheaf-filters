@@ -355,38 +355,105 @@ impl TopologicalFilter {
                 "run_on_line needs a line complex 0→1→…".into(),
             ));
         }
+        let order: Vec<usize> = (0..t_len - 1).collect();
+        self.extend_along(0, &order, u, initial)
+    }
+
+    /// Filtering on a **rooted tree**: a history that branches (one past,
+    /// several possible futures, or one source feeding several channels).
+    ///
+    /// Every edge must point away from `root`, so each other vertex has
+    /// exactly one incoming edge, and the section is extended from the root
+    /// outwards exactly as along a line. A tree never obstructs extension
+    /// (`H¹ = 0`) and its sections are fixed by the root's initial value and
+    /// the inputs: `dim H⁰ = V + N` for the state-space sheaf.
+    pub fn run_on_tree(
+        &self,
+        root: usize,
+        u: &[f64],
+        initial: &DVector<f64>,
+    ) -> Result<(DVector<f64>, Vec<f64>)> {
+        let cx = self.sheaf.complex();
+        let nv = cx.n_vertices();
+        if u.len() != nv {
+            return Err(Error::Invalid("need one input sample per vertex".into()));
+        }
+        if root >= nv || cx.n_edges() + 1 != nv {
+            return Err(Error::Invalid(
+                "a tree on V vertices has V − 1 edges".into(),
+            ));
+        }
+        let mut incoming = vec![None; nv];
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); nv];
+        for (e, &(t, h)) in cx.edges().iter().enumerate() {
+            if h == root || incoming[h].replace(e).is_some() {
+                return Err(Error::Invalid(format!(
+                    "edge {e} does not point away from the root"
+                )));
+            }
+            children[t].push(e);
+        }
+        // breadth-first from the root: every edge after its tail's own edge
+        let mut order = Vec::with_capacity(nv - 1);
+        let mut queue = std::collections::VecDeque::from([root]);
+        while let Some(v) = queue.pop_front() {
+            for &e in &children[v] {
+                order.push(e);
+                queue.push_back(cx.edges()[e].1);
+            }
+        }
+        if order.len() + 1 != nv {
+            return Err(Error::Invalid("the complex is not connected".into()));
+        }
+        self.extend_along(root, &order, u, initial)
+    }
+
+    /// Extends a section from `root` along `order` (each edge's tail already
+    /// determined when the edge is reached).
+    fn extend_along(
+        &self,
+        root: usize,
+        order: &[usize],
+        u: &[f64],
+        initial: &DVector<f64>,
+    ) -> Result<(DVector<f64>, Vec<f64>)> {
+        let cx = self.sheaf.complex();
+        let nv = cx.n_vertices();
         // Each edge's extension operator [P | g] is computed once from the
         // restriction maps and reused while the maps stay the same (always,
         // for a time-invariant filter; per edge for irregular sampling).
         // The section is written straight into one flat buffer.
         let offs = self.sheaf.vertex_offsets();
         let mut c = DVector::zeros(self.sheaf.dim_c0());
-        let mut y = Vec::with_capacity(t_len);
+        let mut y = vec![0.0; nv];
         {
-            // c₀ = [F_{h◁e₀}; i]⁻¹ [initial; u₀]
-            let d = self.input_maps[0].len();
-            let head = self.sheaf.head_map(0);
-            if head.nrows() + 1 != d || initial.len() != head.nrows() {
+            // the root: [F_{h◁e}; i]⁻¹ [initial; u], with the maps of an
+            // edge into the root's stalk (its first outgoing edge's head map
+            // has the right shape for every construction in this crate)
+            let d = self.input_maps[root].len();
+            let head = order
+                .first()
+                .map(|&e| self.sheaf.head_map(e))
+                .ok_or_else(|| Error::Invalid("need at least one edge".into()))?;
+            if head.nrows() + 1 != d || head.ncols() != d || initial.len() != head.nrows() {
                 return Err(Error::Invalid(
-                    "vertex 0: initial value does not match the stalks".into(),
+                    "root: initial value does not match the stalks".into(),
                 ));
             }
             let mut m = DMatrix::zeros(d, d);
             m.view_mut((0, 0), (d - 1, d)).copy_from(head);
-            m.set_row(d - 1, &self.input_maps[0].transpose());
+            m.set_row(d - 1, &self.input_maps[root].transpose());
             let mut rhs = DVector::zeros(d);
             rhs.rows_mut(0, d - 1).copy_from(initial);
-            rhs[d - 1] = u[0];
+            rhs[d - 1] = u[root];
             let c0 = m
                 .lu()
                 .solve(&rhs)
-                .ok_or_else(|| Error::Singular("vertex 0: stalk not determined".into()))?;
-            c.rows_mut(0, d).copy_from(&c0);
+                .ok_or_else(|| Error::Singular("root: stalk not determined".into()))?;
+            c.rows_mut(offs[root], d).copy_from(&c0);
+            y[root] = self.output_maps[root].dot(&c0);
         }
         let data = c.as_mut_slice();
-        let o0 = &self.output_maps[0];
-        y.push((0..o0.len()).map(|j| o0[j] * data[j]).sum());
-        let mut step: Option<EdgeStep> = None;
         let sparse = |o: &DVector<f64>| -> Vec<(usize, f64)> {
             o.iter()
                 .copied()
@@ -394,13 +461,16 @@ impl TopologicalFilter {
                 .filter(|&(_, x)| x != 0.0)
                 .collect()
         };
-        let mut out = sparse(&self.output_maps[1.min(t_len - 1)]);
-        for e in 0..t_len - 1 {
-            let (v, w) = (e, e + 1);
-            let reuse = e > 0
-                && step.is_some()
-                && self.sheaf.same_maps(e - 1, e)
-                && Arc::ptr_eq(&self.input_maps[v], &self.input_maps[w]);
+        let mut step: Option<EdgeStep> = None;
+        let mut out: Option<(usize, Vec<(usize, f64)>)> = None;
+        let mut prev_edge: Option<usize> = None;
+        for &e in order {
+            let (v, w) = cx.edges()[e];
+            let reuse = step.is_some()
+                && prev_edge.is_some_and(|p| {
+                    self.sheaf.same_maps(p, e)
+                        && Arc::ptr_eq(&self.input_maps[cx.edges()[p].1], &self.input_maps[w])
+                });
             if !reuse {
                 step = Some(EdgeStep::new(
                     self.sheaf.head_map(e),
@@ -409,10 +479,17 @@ impl TopologicalFilter {
                     w,
                 )?);
             }
+            prev_edge = Some(e);
             let st = step.as_ref().expect("set above");
-            let (before, after) = data.split_at_mut(offs[w]);
-            let prev = &before[offs[v]..];
-            let next = &mut after[..st.g.len()];
+            let (dv, dw) = (self.input_maps[v].len(), st.g.len());
+            // the tail's and the head's stalks are disjoint ranges of `data`
+            let (prev, next): (&[f64], &mut [f64]) = if offs[v] < offs[w] {
+                let (lo, hi) = data.split_at_mut(offs[w]);
+                (&lo[offs[v]..offs[v] + dv], &mut hi[..dw])
+            } else {
+                let (lo, hi) = data.split_at_mut(offs[v]);
+                (&hi[..dv], &mut lo[offs[w]..offs[w] + dw])
+            };
             for (r, row) in st.rows.iter().enumerate() {
                 let mut acc = st.g[r] * u[w];
                 for &(j, p) in row {
@@ -420,10 +497,15 @@ impl TopologicalFilter {
                 }
                 next[r] = acc;
             }
-            if !Arc::ptr_eq(&self.output_maps[w], &self.output_maps[w.max(2) - 1]) {
-                out = sparse(&self.output_maps[w]);
+            let o = &self.output_maps[w];
+            let same_out = out
+                .as_ref()
+                .is_some_and(|(k, _)| Arc::ptr_eq(&self.output_maps[*k], o));
+            if !same_out {
+                out = Some((w, sparse(o)));
             }
-            y.push(out.iter().map(|&(j, o)| o * next[j]).sum());
+            let (_, ov) = out.as_ref().expect("set above");
+            y[w] = ov.iter().map(|&(j, o)| o * next[j]).sum();
         }
         Ok((c, y))
     }
@@ -569,6 +651,42 @@ fn unit(n: usize, k: usize) -> DVector<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_branching_history_is_one_section_of_a_tree() {
+        // one shared past of 20 samples, then three different futures of 30
+        let (past, fut, branches) = (20, 30, 3);
+        let nv = past + branches * fut;
+        let mut edges: Vec<(usize, usize)> = (1..past).map(|k| (k - 1, k)).collect();
+        for b in 0..branches {
+            let start = past + b * fut;
+            edges.push((past - 1, start));
+            edges.extend((1..fut).map(|k| (start + k - 1, start + k)));
+        }
+        let lti = crate::lti::Lti::new(&[0.2, 0.1, 0.05], &[1.0, -1.1, 0.5]).unwrap();
+        let ss = StateSpace::direct_form_ii(&lti);
+        let f = TopologicalFilter::from_state_space(Complex::new(nv, edges).unwrap(), &ss).unwrap();
+        let u: Vec<f64> = (0..nv)
+            .map(|k| ((k * 7919) % 13) as f64 / 6.0 - 1.0)
+            .collect();
+        let (c, y) = f.run_on_tree(0, &u, &DVector::zeros(2)).unwrap();
+        assert!(f.sheaf().consistency_radius(&c) < 1e-12);
+        for b in 0..branches {
+            let start = past + b * fut;
+            let path: Vec<usize> = (0..past).chain(start..start + fut).collect();
+            let reference = lti.filter(&path.iter().map(|&k| u[k]).collect::<Vec<_>>());
+            for (k, &v) in path.iter().enumerate() {
+                assert!((y[v] - reference[k]).abs() < 1e-12);
+            }
+        }
+        // a tree never obstructs: H¹ = 0 and dim H⁰ = V + N
+        let small = TopologicalFilter::from_state_space(
+            Complex::new(7, vec![(0, 1), (1, 2), (1, 3), (3, 4), (3, 5), (0, 6)]).unwrap(),
+            &ss,
+        )
+        .unwrap();
+        assert_eq!(small.sheaf().cohomology(), (7 + 2, 0));
+    }
 
     fn close(a: &[f64], b: &[f64], tol: f64) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= tol)
