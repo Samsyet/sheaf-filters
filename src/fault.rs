@@ -74,7 +74,10 @@ pub fn locate_faults(
             "need one input and one output sample per vertex".into(),
         ));
     }
-    let basis = sheaf.global_sections();
+    // on a line the streamed basis is much cheaper than a null-space SVD
+    let basis = filter
+        .line_section_basis()
+        .unwrap_or_else(|_| sheaf.global_sections());
     let vo = sheaf.vertex_offsets();
     let dims = sheaf.vertex_dims();
     // Φ: the observation operator, cochain ↦ (inputs, outputs)
@@ -115,6 +118,21 @@ fn weighted_lstsq(g: &DMatrix<f64>, obs: &DVector<f64>, w: &DVector<f64>) -> Res
     let sw = w.map(f64::sqrt);
     let gw = DMatrix::from_fn(g.nrows(), g.ncols(), |i, j| g[(i, j)] * sw[i]);
     let ow = obs.component_mul(&sw);
+    // Householder QR is ~20× cheaper than the SVD and is enough when the
+    // weighted system has full column rank; fall back to the SVD otherwise.
+    let n = gw.ncols();
+    if gw.nrows() >= n {
+        let qr = gw.clone().qr();
+        let r = qr.r();
+        let dmax = r.diagonal().amax();
+        if dmax > 0.0 && r.diagonal().iter().all(|d| d.abs() > 1e-10 * dmax) {
+            let mut qtb = ow.clone();
+            qr.q_tr_mul(&mut qtb);
+            if let Some(x) = r.solve_upper_triangular(&qtb.rows(0, n).into_owned()) {
+                return Ok(x);
+            }
+        }
+    }
     let svd = Svd::new(&gw);
     Ok(svd.solve(&ow, svd.default_tol()))
 }

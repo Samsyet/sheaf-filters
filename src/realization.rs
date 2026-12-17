@@ -116,6 +116,45 @@ impl StateSpace {
         y
     }
 
+    /// Series connection: the output of `self` drives `next`.
+    ///
+    /// With `x = (x₁, x₂)`: `A = [[A₁, 0], [B₂C₁, A₂]]`, `B = (B₁, B₂D₁)`,
+    /// `C = (D₂C₁, C₂)`, `D = D₂D₁`. As sheaves this is a direct sum of the
+    /// two state stalks over the same line, glued by the coupling block.
+    pub fn series(&self, next: &StateSpace) -> StateSpace {
+        let (n1, n2) = (self.order(), next.order());
+        let n = n1 + n2;
+        let mut a = DMatrix::zeros(n, n);
+        a.view_mut((0, 0), (n1, n1)).copy_from(&self.a);
+        a.view_mut((n1, n1), (n2, n2)).copy_from(&next.a);
+        a.view_mut((n1, 0), (n2, n1))
+            .copy_from(&(&next.b * self.c.transpose()));
+        let mut b = DVector::zeros(n);
+        b.rows_mut(0, n1).copy_from(&self.b);
+        b.rows_mut(n1, n2).copy_from(&(&next.b * self.d));
+        let mut c = DVector::zeros(n);
+        c.rows_mut(0, n1).copy_from(&(&self.c * next.d));
+        c.rows_mut(n1, n2).copy_from(&next.c);
+        StateSpace {
+            a,
+            b,
+            c,
+            d: self.d * next.d,
+        }
+    }
+
+    /// A chain of sections (e.g. second-order sections) as one realization,
+    /// each section in direct form II.
+    pub fn cascade(sections: &[Lti]) -> Result<StateSpace> {
+        let mut it = sections.iter();
+        let first = it
+            .next()
+            .ok_or_else(|| Error::Invalid("empty cascade".into()))?;
+        Ok(it.fold(Self::direct_form_ii(first), |acc, s| {
+            acc.series(&Self::direct_form_ii(s))
+        }))
+    }
+
     /// Simulates from rest.
     pub fn simulate_from_rest(&self, u: &[f64]) -> Vec<f64> {
         self.simulate(u, &DVector::zeros(self.order()))
@@ -125,6 +164,24 @@ impl StateSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cascade_equals_filtering_in_turn() {
+        let secs = [
+            Lti::new(&[0.5, 0.2], &[1.0, -0.3]).unwrap(),
+            Lti::new(&[1.0, -1.0, 0.5], &[1.0, -0.5, 0.2]).unwrap(),
+            Lti::new(&[0.0, 1.0], &[1.0, 0.4]).unwrap(),
+        ];
+        let u: Vec<f64> = (0..60).map(|t| ((t * 5 % 13) as f64) - 6.0).collect();
+        let mut want = u.clone();
+        for s in &secs {
+            want = s.filter(&want);
+        }
+        let y = StateSpace::cascade(&secs).unwrap().simulate_from_rest(&u);
+        for (p, q) in y.iter().zip(&want) {
+            assert!((p - q).abs() < 1e-10);
+        }
+    }
 
     #[test]
     fn realizations_match_difference_equation() {

@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sheaf filters</title>
+<meta name="description" content="Interactive demo of digital filters built as cellular sheaves, running a Rust library compiled to WebAssembly. Drag poles and zeros on the z-plane and watch the global section, the filter output, a loop's periodic steady state, fault localisation and irregular sampling update live. Looks like a metro map: the line complex is drawn as a transit line with stations for samples.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#0b0b0b,#eef0f3);--ink2:light-dark(#5a5f66,#a2a8b1);
+--rule:light-dark(#e3e5e8,#252a33);--panel:light-dark(#f5f6f7,#151a22);
+--line:light-dark(#0a5cff,#4d84ff);--red:light-dark(#e6261f,#ff5a52);--amber:light-dark(#b27c00,#ffb400);--green:light-dark(#00804a,#2ec27e);
+--s1:light-dark(#257de0,#338ced);--s2:light-dark(#f47230,#e76624);--s3:light-dark(#00b894,#00a888)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(18px,3vw,40px);padding-inline:max(4vw,16px)}
+header{border-top:10px solid var(--line)}
+h1{font-weight:800;font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 8px}
+header p{margin:0;max-width:68ch;color:var(--ink2)}
+header a{color:var(--line)}
+main.band{padding-top:4px}
+main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(16px,3vw,40px);max-width:1320px;margin:0 auto}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+h2{font-size:20px;font-weight:800;margin:0 0 6px}
+h3{font-size:16px;font-weight:800;margin:18px 0 4px}
+.note{color:var(--ink2);font-size:14px;margin:4px 0 10px}
+svg{display:block;width:100%;font-family:inherit}
+#zp{aspect-ratio:1;max-height:520px;touch-action:none;background:var(--panel);border-radius:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+button,select{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:22px;border:2px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover,select:hover{border-color:var(--line)}
+button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--line);outline-offset:2px}
+button[aria-pressed=true]{background:var(--line);border-color:var(--line);color:#fff}
+input[type=range]{width:min(260px,100%);accent-color:var(--line);min-height:44px}
+label{font-size:15px}
+nav{display:flex;flex-wrap:wrap;gap:6px;border-bottom:4px solid var(--ink);padding-bottom:10px;margin-bottom:14px}
+nav a{font-weight:800;text-decoration:none;color:var(--ink2);padding:10px 14px;border-radius:22px;min-height:44px;display:inline-flex;align-items:center}
+nav a[aria-current=page]{background:var(--ink);color:var(--bg)}
+.view{display:none}.view.on{display:block}
+.view section{border-top:4px solid var(--ink);padding-top:12px;margin-top:22px}
+.big{font-size:clamp(26px,4vw,36px);font-weight:800;letter-spacing:.04em;font-variant-numeric:tabular-nums}
+input[type=text]{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border-radius:8px;border:2px solid var(--rule);background:var(--bg);color:var(--ink);width:12em}
+input[type=file]{font-size:15px}
+#heat{height:auto}
+.chart{height:260px}
+.chart.sm{height:190px}
+.stats{display:flex;flex-wrap:wrap;gap:10px 28px;margin:8px 0}
+.stat b{display:block;font-size:28px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.stat span{font-size:14px;color:var(--ink2)}
+.badge{display:inline-flex;gap:6px;align-items:center;font-weight:800;font-size:15px;padding:4px 12px;border-radius:16px;border:2px solid currentColor}
+.ok{color:var(--green)}.warn{color:var(--amber)}.bad{color:var(--red)}
+.tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 9px;border-radius:6px;display:none;z-index:9;line-height:1.4;font-variant-numeric:tabular-nums}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;color:var(--ink2);margin:4px 0 2px}
+.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+.legend i.dot{width:9px;height:9px;border-radius:50%}
+.legend i.ring{width:10px;height:10px;border-radius:50%;background:none!important;border:2px solid}
+table{border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+td,th{padding:4px 10px;border-bottom:1px solid var(--rule);text-align:left}
+.scroll{overflow-x:auto}
+code{font-size:14px;overflow-wrap:anywhere}
+#err{display:none;color:var(--red);font-weight:600}
+footer{color:var(--ink2);font-size:14px;border-top:1px solid var(--rule)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="band">
+<h1>Sheaf filters</h1>
+<p>Every vertex of the line is one sample. Its stalk holds the filter state, and a signal is a valid filter trajectory exactly when neighbouring stalks agree on every edge: a <em>global section</em>. Drag the poles (×) and zeros (○). Every number below comes from a Rust library compiled to WebAssembly. It implements <a href="https://doi.org/10.1109/LSP.2020.3005548">Essl (2020)</a>, with the paper's output maps corrected.</p>
+<p id="err" role="alert"></p>
+</header>
+
+<main class="band">
+<section aria-label="Filter design">
+  <h2>z-plane</h2>
+  <svg id="zp" role="img" aria-label="Pole-zero plot; drag the marks"></svg>
+  <div class="row">
+    <select id="preset" aria-label="Preset filter">
+      <option value="res">Resonator</option>
+      <option value="lp">Low-pass</option>
+      <option value="hp">High-pass</option>
+      <option value="notch">Notch</option>
+    </select>
+    <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+  </div>
+  <div class="row">
+    <button id="addp">+ pole pair</button>
+    <button id="addz">+ zero pair</button>
+    <button id="addr">+ real zero</button>
+    <button id="del">Remove selected</button>
+  </div>
+  <p class="note" id="zinfo"></p>
+  <h3>Magnitude response</h3>
+  <div class="legend" id="mlegend"></div>
+  <svg id="mag" class="chart sm"></svg>
+</section>
+
+<section aria-label="Views">
+  <nav>
+    <a href="#sections" data-v="sections">Sections</a>
+    <a href="#loop" data-v="loop">Loop</a>
+    <a href="#faults" data-v="faults">Faults</a>
+    <a href="#irregular" data-v="irregular">Irregular sampling</a>
+    <a href="#real" data-v="real">Real-world filtering</a>
+  </nav>
+
+  <div class="view" id="v-sections">
+    <h2>Filtering is extending a section along the line</h2>
+    <p class="note">Each station is a sample. The stack above it is its stalk (past internal samples, then the input). The edge value between two stations is what both sides must agree on. The output map reads y off each stalk.</p>
+    <svg id="metro" style="height:250px" role="img" aria-label="First samples of the global section drawn as a metro line"></svg>
+    <div class="row">
+      <select id="input" aria-label="Input signal">
+        <option value="0">Impulse</option><option value="1">Step</option><option value="2">Noise</option><option value="3">Square wave</option>
+      </select>
+      <button id="printed" aria-pressed="true">Show eq. (19) as printed</button>
+    </div>
+    <div class="legend" id="tlegend"></div>
+    <svg id="time" class="chart"></svg>
+    <div class="stats" id="tstats"></div>
+  </div>
+
+  <div class="view" id="v-loop">
+    <h2>On a loop, sections are periodic steady states</h2>
+    <p class="note">Glue the last sample back to the first. There is no first sample to start from, so the library solves δc = 0 on the whole cycle at once. The response is unique exactly when no pole sits on a P-th root of unity (the ticks on the z-plane).</p>
+    <div class="row">
+      <label for="P">Loop length P = <b id="Pv"></b></label>
+      <input id="P" type="range" min="3" max="32" value="16">
+      <button id="snap">Put a pole pair on e<sup>±2πi/P</sup></button>
+    </div>
+    <div class="stats" id="lstats"></div>
+    <svg id="ring" style="height:220px" role="img" aria-label="The cycle complex"></svg>
+    <div class="legend" id="llegend"></div>
+    <svg id="lgain" class="chart"></svg>
+  </div>
+
+  <div class="view" id="v-faults">
+    <h2>Corrupted samples break consistency</h2>
+    <p class="note">The filter's input and output are measured with small noise, and the initial state is unknown. Click the top chart to add or remove a glitch at that sample. The library fits the global section that disagrees with the record on the fewest samples (ℓ¹), so the residual points at the glitches. An input glitch is only visible when the filter passes it to the output: at low gain it shows up as output error instead.</p>
+    <div class="row">
+      <button id="fout" aria-pressed="true">Glitch output</button>
+      <button id="fin" aria-pressed="false">Glitch input</button>
+      <label for="fsize">size <b id="fsv"></b></label>
+      <input id="fsize" type="range" min="-1.5" max="1.5" step="0.05" value="0.5">
+      <button id="freset">Reset glitches</button>
+    </div>
+    <div class="legend" id="flegend"></div>
+    <svg id="fy" class="chart" style="cursor:crosshair"></svg>
+    <div class="legend" id="rlegend"></div>
+    <svg id="fr" class="chart sm"></svg>
+    <div class="scroll"><table id="ftab"></table></div>
+  </div>
+
+  <div class="view" id="v-irregular">
+    <h2>Irregular samples: a different map on every edge</h2>
+    <p class="note">A line complex has no metric, so sample spacing lives in the restriction maps. A continuous 2nd-order Butterworth low-pass is discretised exactly on each edge: A<sub>e</sub> = exp(AΔt<sub>e</sub>). The usual shortcut treats the samples as evenly spaced. This view uses its own continuous-time filter, not the z-plane.</p>
+    <div class="row">
+      <label for="cut">cutoff <b id="cutv"></b></label>
+      <input id="cut" type="range" min="0.3" max="3" step="0.1" value="1">
+      <label for="burst">long gaps <b id="burstv"></b></label>
+      <input id="burst" type="range" min="0" max="0.9" step="0.05" value="0.3">
+      <button id="reseed">New sample times</button>
+    </div>
+    <div class="stats" id="istats"></div>
+    <div class="legend" id="ilegend"></div>
+    <svg id="irr" class="chart"></svg>
+  </div>
+
+  <div class="view" id="v-real">
+    <h2>The same sheaf machinery on everyday filtering jobs</h2>
+    <p class="note">Each design is built from standard parts: Butterworth filters of any order, RBJ biquads, and chains of them. Each becomes one state-space sheaf on the line of samples, filtered by extending a section edge by edge. The ECG and keypad recordings are synthetic, so the true answer is known.</p>
+
+    <section>
+      <h3>ECG: baseline wander, mains hum and muscle noise</h3>
+      <p class="note">High-pass at 0.5 Hz, a notch at the mains frequency and a low-pass at 40 Hz make an 8th-order chain. The whole chain is one sheaf with a 9-dimensional stalk. It runs zero-phase: forward along the line, then along the line with its orientation reversed, so the heartbeats are not delayed.</p>
+      <div class="row">
+        <button id="hum50" aria-pressed="true">50 Hz mains</button>
+        <button id="hum60" aria-pressed="false">60 Hz mains</button>
+        <button id="ecgnew">New recording</button>
+      </div>
+      <div class="stats" id="ecgstats"></div>
+      <div class="legend" id="ecglegend"></div>
+      <svg id="ecg" class="chart"></svg>
+    </section>
+
+    <section>
+      <h3>Phone keypad tones (DTMF)</h3>
+      <p class="note">Every key is a pair of tones. Eight band-pass sheaves, one per DTMF frequency, run over the recording. In each 10 ms frame the strongest row and column bands name the key.</p>
+      <div class="row">
+        <label for="keys">keys</label>
+        <input id="keys" type="text" value="8005550199" maxlength="16" autocomplete="off" spellcheck="false">
+        <label for="snr">noise: SNR <b id="snrv"></b></label>
+        <input id="snr" type="range" min="-6" max="30" step="1" value="3">
+        <button id="dplay">Play the tones</button>
+      </div>
+      <div class="stats" id="dstats"></div>
+      <svg id="heat" role="img" aria-label="Band energy of the eight band-pass sheaves over time"></svg>
+    </section>
+
+    <section>
+      <h3>Audio</h3>
+      <p class="note">Filter a built-in clip (a chord progression with hiss and mains hum), or open your own audio file; it never leaves your browser. The filter can be your z-plane design or a standard one.</p>
+      <div class="row">
+        <select id="afilt" aria-label="Audio filter">
+          <option value="4">Hum removal (notches at 50, 100, 150 Hz)</option>
+          <option value="1">Telephone band 300–3400 Hz</option>
+          <option value="2">Muffled: low-pass 800 Hz</option>
+          <option value="3">Tinny: high-pass 1500 Hz</option>
+          <option value="0">My z-plane filter</option>
+        </select>
+        <input id="afile" type="file" accept="audio/*" aria-label="Open an audio file">
+      </div>
+      <div class="row">
+        <button id="aorig">Play original</button>
+        <button id="afilt-play">Play filtered</button>
+        <button id="astop">Stop</button>
+        <span class="note" id="asrc"></span>
+      </div>
+      <div class="legend" id="alegend"></div>
+      <svg id="aspec" class="chart"></svg>
+    </section>
+  </div>
+</section>
+</main>
+
+<footer class="band">Source: <code>sheaf-filters</code> (Rust). Paper: G. Essl, “Topological IIR Filters Over Simplicial Topologies via Sheaves,” IEEE Signal Processing Letters 27 (2020) 1215–1219.</footer>
+<div class="tip" id="tip"></div>
+
+<script>
+addEventListener('error', e => { const el = document.getElementById('err'); el.style.display = 'block'; el.textContent = 'Script error: ' + e.message + ' (line ' + e.lineno + ')'; });
+addEventListener('unhandledrejection', e => { const el = document.getElementById('err'); el.style.display = 'block'; el.textContent = 'Script error: ' + (e.reason?.message || e.reason); });
+{
+const $ = id => document.getElementById(id);
+const NS = 'http://www.w3.org/2000/svg';
+const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+const fmt = (v, d = 3) => Number.isFinite(v) ? (Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-3 && v !== 0) ? v.toExponential(1) : v.toFixed(d)) : '∞';
+
+const PRESETS = {
+  res: { poles: [{ r: 0.9, th: 0.6435 }], zeros: [{ real: true, x: 1 }, { real: true, x: -1 }] },
+  lp: { poles: [{ r: 0.82, th: 0.32 }, { r: 0.62, th: 0.2 }], zeros: [{ r: 1, th: Math.PI - 0.01 }, { real: true, x: -1 }, { real: true, x: -1 }] },
+  hp: { poles: [{ r: 0.8, th: 2.6 }, { r: 0.6, th: 2.9 }], zeros: [{ r: 1, th: 0.01 }, { real: true, x: 1 }, { real: true, x: 1 }] },
+  notch: { poles: [{ r: 0.94, th: 1.1 }], zeros: [{ r: 1, th: 1.1 }] },
+};
+const clone = o => JSON.parse(JSON.stringify(o));
+let S = {
+  ...clone(PRESETS.res), preset: 'res', input: 0, printed: true, P: 16, tab: 'sections',
+  faults: [[30, 1, 0.5], [64, 0, -1.2], [98, 1, -0.35]], fch: 1, fsize: 0.5, cut: 1, burst: 0.3, seed: 11, sel: null,
+};
+const hist = [];
+const FLEN = 120, TLEN = 48;
+
+/* ---------- wasm ---------- */
+let W = null;
+function call(name, input, ...args) {
+  const p = W.in_reserve(input.length);
+  new Float64Array(W.memory.buffer, p, input.length).set(input);
+  const rc = W[name](...args);
+  if (rc) throw new Error(new TextDecoder().decode(new Uint8Array(W.memory.buffer, W.err_ptr(), W.err_len())));
+  return Float64Array.from(new Float64Array(W.memory.buffer, W.out_ptr(), W.out_len()));
+}
+
+/* ---------- filter from roots ---------- */
+function roots(items) {
+  const r = [];
+  for (const it of items) {
+    if (it.real) r.push([it.x, 0]);
+    else r.push([it.r * Math.cos(it.th), it.r * Math.sin(it.th)], [it.r * Math.cos(it.th), -it.r * Math.sin(it.th)]);
+  }
+  return r;
+}
+function poly(rs) {
+  let c = [[1, 0]];
+  for (const [re, im] of rs) {
+    const n = c.map(() => [0, 0]).concat([[0, 0]]);
+    c.forEach(([a, b], i) => { n[i][0] += a; n[i][1] += b; n[i + 1][0] -= a * re - b * im; n[i + 1][1] -= a * im + b * re; });
+    c = n;
+  }
+  return c.map(x => x[0]);
+}
+let F = { b: [1], a: [1], mag: [] };
+function design() {
+  let b = poly(roots(S.zeros)), a = poly(roots(S.poles));
+  const m = call('freq', [...b, ...a], b.length, a.length, 256);
+  const peak = Math.max(...m);
+  if (Number.isFinite(peak) && peak > 1e-12) b = b.map(v => v / peak);
+  F = { b, a, mag: Array.from(m, v => v / (Number.isFinite(peak) && peak > 1e-12 ? peak : 1)) };
+}
+const fin = () => [...F.b, ...F.a];
+
+/* ---------- charts ---------- */
+const tip = $('tip');
+function legend(el, series) {
+  el.innerHTML = series.length < 2 ? '' : series.map(s =>
+    `<span><i class="${s.mark === 'line' ? '' : s.mark === 'ring' ? 'ring' : 'dot'}" style="${s.mark === 'ring' ? 'border-color' : 'background'}:var(${s.c})"></i>${s.name}</span>`).join('');
+}
+function chart(svg, spec) {
+  svg._spec = spec;
+  const w = svg.clientWidth, h = svg.clientHeight;
+  if (!w || !h) return;
+  const m = { l: 54, r: 12, t: 10, b: 38 };
+  const all = spec.series.flatMap(s => s.pts).filter(p => Number.isFinite(p[1]));
+  let [x0, x1] = spec.xd || [Math.min(...all.map(p => p[0])), Math.max(...all.map(p => p[0]))];
+  let y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
+  if (spec.yd) [y0, y1] = spec.yd;
+  if (!(y1 > y0)) { y0 -= 1; y1 += 1; }
+  const pad = (y1 - y0) * 0.08; y0 -= pad; y1 += pad;
+  if (!(x1 > x0)) x1 = x0 + 1;
+  const X = x => m.l + (x - x0) / (x1 - x0) * (w - m.l - m.r);
+  const Y = y => m.t + (1 - (y - y0) / (y1 - y0)) * (h - m.t - m.b);
+  const ticks = (a, b, n) => { const s = Math.pow(10, Math.floor(Math.log10((b - a) / n))); const st = [1, 2, 5, 10].map(k => k * s).find(k => (b - a) / k <= n); const o = []; for (let v = Math.ceil(a / st) * st; v <= b + 1e-12; v += st) o.push(+v.toFixed(10)); return o; };
+  let g = '';
+  for (const t of ticks(y0, y1, 5)) g += `<line x1="${m.l}" x2="${w - m.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--rule)"/><text x="${m.l - 8}" y="${Y(t) + 4}" text-anchor="end" font-size="13" fill="var(--ink2)">${+t.toPrecision(3)}</text>`;
+  for (const t of ticks(x0, x1, Math.max(3, Math.floor(w / 90)))) g += `<text x="${X(t)}" y="${h - m.b + 18}" text-anchor="middle" font-size="13" fill="var(--ink2)">${+t.toPrecision(3)}</text>`;
+  g += `<line x1="${m.l}" x2="${w - m.r}" y1="${h - m.b}" y2="${h - m.b}" stroke="var(--ink2)"/>`;
+  g += `<text x="${(m.l + w - m.r) / 2}" y="${h - 4}" text-anchor="middle" font-size="13" fill="var(--ink2)">${spec.xl}</text>`;
+  g += `<text transform="translate(13 ${(m.t + h - m.b) / 2}) rotate(-90)" text-anchor="middle" font-size="13" fill="var(--ink2)">${spec.yl}</text>`;
+  const clampY = y => Math.max(m.t - 4, Math.min(h - m.b + 4, Y(y)));
+  for (const s of spec.series) {
+    const pts = s.pts.filter(p => Number.isFinite(p[1]));
+    if (s.mark === 'line') g += `<polyline fill="none" stroke="var(${s.c})" stroke-width="2" stroke-linejoin="round" points="${pts.map(p => X(p[0]).toFixed(1) + ',' + clampY(p[1]).toFixed(1)).join(' ')}"/>`;
+    else for (const p of pts) g += s.mark === 'ring'
+      ? `<circle cx="${X(p[0])}" cy="${clampY(p[1])}" r="4.5" fill="var(--bg)" stroke="var(${s.c})" stroke-width="2"/>`
+      : `<circle cx="${X(p[0])}" cy="${clampY(p[1])}" r="4.5" fill="var(${s.c})" stroke="var(--bg)" stroke-width="2"/>`;
+  }
+  g += `<line id="${svg.id}-x" y1="${m.t}" y2="${h - m.b}" stroke="var(--ink2)" stroke-dasharray="3 3" visibility="hidden"/>`;
+  svg.innerHTML = g;
+  svg._map = { X, x0, x1, m, w };
+}
+function hover(svg) {
+  svg.addEventListener('pointermove', e => {
+    const sp = svg._spec, mp = svg._map; if (!sp || !mp) return;
+    const r = svg.getBoundingClientRect();
+    const x = mp.x0 + (e.clientX - r.left - mp.m.l) / (mp.w - mp.m.l - mp.m.r) * (mp.x1 - mp.x0);
+    const ref = sp.series[0].pts; if (!ref.length) return;
+    let k = 0; for (let i = 1; i < ref.length; i++) if (Math.abs(ref[i][0] - x) < Math.abs(ref[k][0] - x)) k = i;
+    const xv = ref[k][0];
+    const rows = sp.series.map(s => { let j = 0; for (let i = 1; i < s.pts.length; i++) if (Math.abs(s.pts[i][0] - xv) < Math.abs(s.pts[j][0] - xv)) j = i; return s.pts.length ? `${s.name}: ${fmt(s.pts[j][1])}` : ''; });
+    tip.innerHTML = `${sp.xl.split(' (')[0]} ${fmt(xv, 2)}<br>${rows.join('<br>')}`;
+    tip.style.display = 'block';
+    tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px';
+    tip.style.top = (e.clientY + 14) + 'px';
+    const ln = svg.querySelector(`#${svg.id}-x`); if (ln) { ln.setAttribute('x1', mp.X(xv)); ln.setAttribute('x2', mp.X(xv)); ln.setAttribute('visibility', 'visible'); }
+  });
+  svg.addEventListener('pointerleave', () => { tip.style.display = 'none'; const ln = svg.querySelector(`#${svg.id}-x`); if (ln) ln.setAttribute('visibility', 'hidden'); });
+}
+
+/* ---------- z-plane ---------- */
+const zp = $('zp');
+const R = 1.35;
+function zgeom() { const w = zp.clientWidth; const s = w / (2 * R); return { w, X: x => (x + R) * s, Y: y => (R - y) * s, inv: (px, py) => [px / s - R, R - py / s] }; }
+function drawZ() {
+  const { w, X, Y } = zgeom(); if (!w) return;
+  const c = X(0), rad = X(1) - X(0);
+  let g = `<line x1="0" x2="${w}" y1="${c}" y2="${c}" stroke="var(--rule)"/><line y1="0" y2="${w}" x1="${c}" x2="${c}" stroke="var(--rule)"/>`;
+  g += `<circle cx="${c}" cy="${c}" r="${rad}" fill="none" stroke="var(--ink)" stroke-width="2"/>`;
+  if (S.tab === 'loop') for (let k = 0; k < S.P; k++) {
+    const t = 2 * Math.PI * k / S.P, x = Math.cos(t), y = Math.sin(t);
+    g += `<line x1="${X(x * 0.94)}" y1="${Y(y * 0.94)}" x2="${X(x * 1.06)}" y2="${Y(y * 1.06)}" stroke="var(--line)" stroke-width="3"/>`;
+  }
+  g += `<text x="${X(1) + 6}" y="${c - 6}" font-size="13" fill="var(--ink2)">1</text>`;
+  const mark = (kind, i, x, y, mirror) => {
+    const sel = S.sel && S.sel[0] === kind && S.sel[1] === i;
+    const st = sel ? 'var(--line)' : 'var(--ink)';
+    const sh = kind === 'p'
+      ? `<path d="M${X(x) - 8} ${Y(y) - 8}L${X(x) + 8} ${Y(y) + 8}M${X(x) + 8} ${Y(y) - 8}L${X(x) - 8} ${Y(y) + 8}" stroke="${st}" stroke-width="${sel ? 4 : 3}"/>`
+      : `<circle cx="${X(x)}" cy="${Y(y)}" r="8" fill="var(--panel)" stroke="${st}" stroke-width="${sel ? 4 : 3}"/>`;
+    return `<g class="mk" tabindex="0" role="button" aria-label="${kind === 'p' ? 'pole' : 'zero'} ${i + 1}" data-k="${kind}" data-i="${i}" data-m="${mirror ? 1 : 0}" style="cursor:grab"><circle cx="${X(x)}" cy="${Y(y)}" r="20" fill="transparent"/>${sh}</g>`;
+  };
+  for (const [kind, arr] of [['z', S.zeros], ['p', S.poles]]) arr.forEach((it, i) => {
+    if (it.real) g += mark(kind, i, it.x, 0, false);
+    else { const x = it.r * Math.cos(it.th), y = it.r * Math.sin(it.th); g += mark(kind, i, x, y, false) + mark(kind, i, x, -y, true); }
+  });
+  zp.innerHTML = g;
+  const np = roots(S.poles).length, nz = roots(S.zeros).length;
+  const rmax = Math.max(0, ...S.poles.map(p => p.real ? Math.abs(p.x) : p.r));
+  $('zinfo').innerHTML = `${np} poles, ${nz} zeros, order N = ${Math.max(np, nz)}. ` +
+    (rmax < 1 - 1e-9 ? '<span class="ok">● stable</span>' : '<span class="warn">▲ pole on the unit circle: marginally stable</span>') +
+    ' Gain normalised to a peak of 1. Arrow keys move the selected mark.';
+}
+let drag = null;
+zp.addEventListener('pointerdown', e => {
+  const g = e.target.closest('.mk'); if (!g) { S.sel = null; drawZ(); return; }
+  hist.push(clone({ poles: S.poles, zeros: S.zeros }));
+  if (hist.length > 100) hist.shift();
+  drag = { k: g.dataset.k, i: +g.dataset.i, m: g.dataset.m === '1' };
+  S.sel = [drag.k, drag.i];
+  zp.setPointerCapture(e.pointerId);
+  drawZ();
+});
+function moveTo(k, i, x, y, mirror) {
+  const arr = k === 'p' ? S.poles : S.zeros, it = arr[i];
+  const lim = k === 'p' ? 1 : 1.3;
+  if (it.real) { it.x = Math.max(-lim, Math.min(lim, x)); return; }
+  if (mirror) y = -y;
+  let r = Math.hypot(x, y), th = Math.atan2(y, x);
+  if (th < 0) th = -th;
+  if (k === 'p' && Math.abs(r - 1) < 0.015) r = 1;
+  it.r = Math.min(lim, r); it.th = th;
+}
+zp.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const { inv } = zgeom(), rc = zp.getBoundingClientRect();
+  const [x, y] = inv(e.clientX - rc.left, e.clientY - rc.top);
+  moveTo(drag.k, drag.i, x, y, drag.m);
+  update(false);
+});
+zp.addEventListener('pointerup', () => { if (drag) { drag = null; update(true); } });
+zp.addEventListener('keydown', e => {
+  const g = e.target.closest('.mk'); if (!g) return;
+  const d = { ArrowLeft: [-0.02, 0], ArrowRight: [0.02, 0], ArrowUp: [0, 0.02], ArrowDown: [0, -0.02] }[e.key]; if (!d) return;
+  e.preventDefault();
+  const k = g.dataset.k, i = +g.dataset.i, it = (k === 'p' ? S.poles : S.zeros)[i];
+  hist.push(clone({ poles: S.poles, zeros: S.zeros }));
+  S.sel = [k, i];
+  const x = it.real ? it.x : it.r * Math.cos(it.th), y = it.real ? 0 : it.r * Math.sin(it.th);
+  moveTo(k, i, x + d[0], y + d[1], false);
+  update(true);
+  zp.querySelector(`.mk[data-k="${k}"][data-i="${i}"]`)?.focus();
+});
+
+/* ---------- views ---------- */
+function drawMag() {
+  const pts = F.mag.map((v, i) => [i / (F.mag.length - 1), v]);
+  const series = [{ name: '|H(e^jω)|', pts, mark: 'line', c: '--s1' }];
+  if (S.tab === 'loop' && L) series.push({ name: 'gain from sections on C_P', pts: L.pts, mark: 'dot', c: '--s2' });
+  legend($('mlegend'), series);
+  chart($('mag'), { series, xl: 'frequency (× π rad/sample)', yl: 'gain', yd: [0, Math.min(3, Math.max(1, ...pts.map(p => p[1]).filter(Number.isFinite)))] });
+}
+
+function viewSections() {
+  let o;
+  try { o = call('filter_run', fin(), F.b.length, F.a.length, TLEN, S.input); } catch (e) { return fail(e); }
+  const N = o[0], stable = o[1], radius = o[2], T = TLEN;
+  const sl = k => Array.from(o.subarray(3 + k * T, 3 + (k + 1) * T));
+  const u = sl(0), ref = sl(1), cor = sl(2), pr = sl(3);
+  const st = o.subarray(3 + 4 * T);
+  const P = v => v.map((y, t) => [t, y]);
+  const series = [
+    { name: 'difference equation', pts: P(ref), mark: 'line', c: '--s1' },
+    { name: 'sheaf section, corrected o', pts: P(cor), mark: 'dot', c: '--s2' },
+  ];
+  if (S.printed) series.push({ name: 'eq. (19) as printed', pts: P(pr), mark: 'ring', c: '--s3' });
+  legend($('tlegend'), series);
+  const lim = stable ? null : [-5, 5];
+  chart($('time'), { series, xl: 'sample n', yl: 'y[n]', yd: lim });
+  const err = (a) => Math.max(...a.map((v, i) => Math.abs(v - ref[i])).filter(Number.isFinite));
+  $('tstats').innerHTML = [
+    [fmt(err(cor)), 'max |section − difference eq.|'],
+    [fmt(err(pr)), 'max |eq. (19) − difference eq.|'],
+    [fmt(radius), 'consistency radius of the section'],
+  ].map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join('');
+  drawMetro(N, st, u, cor);
+}
+function drawMetro(N, st, u, y) {
+  const svg = $('metro'), w = svg.clientWidth; if (!w) return;
+  const K = Math.max(4, Math.min(9, Math.floor((w - 40) / 86)));
+  const d = N + 1, gap = (w - 60) / (K - 1), x0 = 30;
+  const cell = Math.min(20, 150 / d), ly = 34 + d * cell + 18;
+  svg.style.height = (ly + 70) + 'px';
+  const v = (t, j) => st[t * d + j];
+  let g = `<line x1="${x0 - 20}" x2="${w - 10}" y1="${ly}" y2="${ly}" stroke="var(--line)" stroke-width="10" stroke-linecap="round"/>`;
+  g += `<text x="${x0 - 20}" y="16" font-size="13" fill="var(--ink2)">stalk ℝ^${d}: (w[n−${N}] … w[n−1], u[n])</text>`;
+  for (let t = 0; t < K; t++) {
+    const x = x0 + t * gap;
+    for (let j = 0; j < d; j++) {
+      const yy = 34 + j * cell, val = v(t, j);
+      g += `<rect x="${x - 26}" y="${yy}" width="52" height="${cell - 2}" rx="3" fill="${j === N ? 'var(--line)' : 'var(--panel)'}" stroke="var(--rule)"/>` +
+        (cell >= 14 ? `<text x="${x}" y="${yy + cell / 2 + 3}" text-anchor="middle" font-size="12" fill="${j === N ? '#fff' : 'var(--ink)'}">${fmt(val, 2)}</text>` : '');
+    }
+    g += `<circle cx="${x}" cy="${ly}" r="10" fill="var(--bg)" stroke="var(--ink)" stroke-width="4"/>`;
+    g += `<text x="${x}" y="${ly + 30}" text-anchor="middle" font-size="13" fill="var(--ink2)">n = ${t}</text>`;
+    g += `<text x="${x}" y="${ly + 50}" text-anchor="middle" font-size="14" font-weight="800" fill="var(--ink)">y = ${fmt(y[t], 2)}</text>`;
+    if (t < K - 1 && gap > 70) {
+      const xe = x + gap / 2;
+      g += `<text x="${xe}" y="${ly - 14}" text-anchor="middle" font-size="11" fill="var(--ink2)">${N <= 2 ? '(' + Array.from({ length: N }, (_, j) => fmt(v(t + 1, j), 2)).join(', ') + ')' : 'agree'}</text>`;
+    }
+  }
+  svg.innerHTML = g;
+}
+
+let L = null, ltimer = 0;
+function viewLoop(now) {
+  $('Pv').textContent = S.P;
+  clearTimeout(ltimer);
+  const run = () => {
+    let o;
+    try { o = call('loop_analysis', fin(), F.b.length, F.a.length, S.P); } catch (e) { return fail(e); }
+    const [uq, nul, h0, h1] = o;
+    const gains = Array.from(o.subarray(4));
+    L = { pts: gains.map((g, k) => [2 * k / S.P, nul > 0 ? NaN : g]) };
+    $('lstats').innerHTML =
+      `<div class="stat"><b>${uq ? '<span class="badge ok">● unique</span>' : '<span class="badge bad">▲ resonance</span>'}</b><span>${uq ? 'each periodic input has exactly one periodic response' : 'a pole sits on a P-th root of unity'}</span></div>` +
+      `<div class="stat"><b>${nul}</b><span>free periodic oscillations (nullity)</span></div>` +
+      `<div class="stat"><b>${h0}, ${h1}</b><span>dim H⁰, dim H¹ (difference = P)</span></div>`;
+    drawRing(uq);
+    const series = [
+      { name: '|H(e^jω)|', pts: F.mag.map((v, i) => [i / (F.mag.length - 1), v]), mark: 'line', c: '--s1' },
+      { name: `gain read off sections on C_${S.P}`, pts: L.pts, mark: 'dot', c: '--s2' },
+    ];
+    legend($('llegend'), series);
+    chart($('lgain'), { series, xl: 'frequency (× π rad/sample)', yl: 'gain', yd: [0, Math.min(3, Math.max(1, ...F.mag.filter(Number.isFinite)))] });
+    drawMag();
+  };
+  if (now) run(); else ltimer = setTimeout(run, 120);
+}
+function drawRing(uq) {
+  const svg = $('ring'), w = svg.clientWidth, h = svg.clientHeight; if (!w) return;
+  const cx = w / 2, cy = h / 2, r = Math.min(h / 2 - 22, w / 2 - 22);
+  let g = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(${uq ? '--line' : '--red'})" stroke-width="10"/>`;
+  for (let k = 0; k < S.P; k++) {
+    const t = 2 * Math.PI * k / S.P - Math.PI / 2;
+    g += `<circle cx="${cx + r * Math.cos(t)}" cy="${cy + r * Math.sin(t)}" r="${S.P > 24 ? 5 : 7}" fill="var(--bg)" stroke="var(--ink)" stroke-width="3"/>`;
+  }
+  g += `<text x="${cx}" y="${cy - 4}" text-anchor="middle" font-size="22" font-weight="800" fill="var(--ink)">C<tspan font-size="14" dy="5">${S.P}</tspan></text>`;
+  g += `<text x="${cx}" y="${cy + 20}" text-anchor="middle" font-size="13" fill="var(--ink2)">monodromy A^${S.P}</text>`;
+  svg.innerHTML = g;
+}
+
+let ftimer = 0;
+function viewFaults(now) {
+  $('fsv').textContent = (+S.fsize).toFixed(2);
+  $('fout').setAttribute('aria-pressed', S.fch === 1); $('fin').setAttribute('aria-pressed', S.fch === 0);
+  clearTimeout(ftimer);
+  const run = () => {
+    let o;
+    try { o = call('faults', [...fin(), ...S.faults.flat()], F.b.length, F.a.length, FLEN, S.faults.length, 0.05); } catch (e) { return fail(e); }
+    const sl = k => Array.from(o.subarray(k * FLEN, (k + 1) * FLEN));
+    const [um, ym, fy, ru, ry] = [0, 1, 2, 3, 4].map(sl);
+    const P = v => v.map((y, t) => [t, y]);
+    const s1 = [{ name: 'fitted section', pts: P(fy), mark: 'line', c: '--s1' }, { name: 'measured output', pts: P(ym), mark: 'dot', c: '--s2' }];
+    legend($('flegend'), s1);
+    chart($('fy'), { series: s1, xl: 'sample n (click to add or remove a glitch)', yl: 'y[n]' });
+    const s2 = [{ name: 'output residual', pts: P(ry), mark: 'line', c: '--s1' }, { name: 'input residual', pts: P(ru), mark: 'line', c: '--s2' }];
+    legend($('rlegend'), s2);
+    chart($('fr'), { series: s2, xl: 'sample n', yl: 'residual' });
+    const flagged = [];
+    ru.forEach((r, t) => Math.abs(r) > 0.05 && flagged.push([t, 0, r]));
+    ry.forEach((r, t) => Math.abs(r) > 0.05 && flagged.push([t, 1, r]));
+    const ch = c => c ? 'output' : 'input';
+    const inj = [...S.faults].sort((a, b) => a[0] - b[0]);
+    const n = Math.max(inj.length, flagged.length);
+    flagged.sort((a, b) => a[0] - b[0]);
+    let rows = '<tr><th>injected</th><th>size</th><th>found by the fit</th><th>size</th></tr>';
+    for (let i = 0; i < n; i++) {
+      const a = inj[i], b = flagged[i];
+      rows += `<tr><td>${a ? `n = ${a[0]}, ${ch(a[1])}` : ''}</td><td>${a ? (+a[2]).toFixed(3) : ''}</td><td>${b ? `n = ${b[0]}, ${ch(b[1])}` : ''}</td><td>${b ? b[2].toFixed(3) : ''}</td></tr>`;
+    }
+    $('ftab').innerHTML = rows;
+  };
+  if (now) run(); else ftimer = setTimeout(run, 120);
+}
+$('fy').addEventListener('click', e => {
+  const mp = $('fy')._map; if (!mp) return;
+  const r = $('fy').getBoundingClientRect();
+  const t = Math.round(mp.x0 + (e.clientX - r.left - mp.m.l) / (mp.w - mp.m.l - mp.m.r) * (mp.x1 - mp.x0));
+  if (t < 0 || t >= FLEN) return;
+  const i = S.faults.findIndex(f => f[0] === t && f[1] === S.fch);
+  if (i >= 0) S.faults.splice(i, 1); else S.faults.push([t, S.fch, +S.fsize]);
+  viewFaults(true); save();
+});
+
+function viewIrregular() {
+  $('cutv').textContent = (+S.cut).toFixed(1) + ' Hz'; $('burstv').textContent = Math.round(S.burst * 100) + '%';
+  let o;
+  try { o = call('irregular', [], +S.cut, +S.burst, S.seed, 6.0); } catch (e) { return fail(e); }
+  const n = o[0], Fn = o[1], es = o[2], eu = o[3];
+  let k = 4; const take = m => { const a = Array.from(o.subarray(k, k + m)); k += m; return a; };
+  const t = take(n), u = take(n), y = take(n), nv = take(n), ft = take(Fn), fy = take(Fn);
+  const Z = (a, b) => a.map((x, i) => [x, b[i]]);
+  const series = [
+    { name: 'exact continuous response', pts: Z(ft, fy), mark: 'line', c: '--s1' },
+    { name: 'sheaf, per-edge maps', pts: Z(t, y), mark: 'dot', c: '--s2' },
+    { name: 'uniform-rate shortcut', pts: Z(t, nv), mark: 'ring', c: '--s3' },
+  ];
+  legend($('ilegend'), series);
+  chart($('irr'), { series, xl: 'time (s)', yl: 'output' });
+  const gaps = t.slice(1).map((v, i) => v - t[i]);
+  $('istats').innerHTML = [
+    [n, 'samples in 6 s'], [`${Math.min(...gaps).toFixed(2)}–${Math.max(...gaps).toFixed(2)} s`, 'gap range'],
+    [fmt(es), 'max error, sheaf'], [fmt(eu), 'max error, shortcut'],
+  ].map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join('');
+}
+
+
+/* ---------- real-world filtering ---------- */
+let D = null, ecgSeed = 3, hum = 50;
+function viewReal() { viewEcg(); viewDtmf(); if (!A.y) runAudio(); }
+function viewEcg() {
+  $('hum50').setAttribute('aria-pressed', hum === 50); $('hum60').setAttribute('aria-pressed', hum === 60);
+  let o; try { o = call('ecg_demo', [], 10, hum, ecgSeed); } catch (e) { return fail(e); }
+  const n = o[0], fs = o[1];
+  const rec = o.subarray(6, 6 + n), out = o.subarray(6 + n, 6 + 2 * n), tru = o.subarray(6 + 2 * n, 6 + 3 * n);
+  const win = v => { const a = []; for (let k = 3 * fs; k < 6 * fs; k++) a.push([k / fs, v[k]]); return a; };
+  const series = [
+    { name: 'recorded', pts: win(rec), mark: 'line', c: '--s1' },
+    { name: 'cleaned by the sheaf', pts: win(out), mark: 'line', c: '--s2' },
+    { name: 'clean ECG (ground truth)', pts: win(tru), mark: 'line', c: '--s3' },
+  ];
+  legend($('ecglegend'), series);
+  chart($('ecg'), { series, xl: 'time (s)', yl: 'mV' });
+  $('ecgstats').innerHTML = [
+    [fmt(o[2]) + ' mV', 'rms error, recorded'], [fmt(o[3]) + ' mV', 'rms error, cleaned'],
+    [o[5], 'stalk dimension of the chain'], [fmt(o[4]), 'one sheaf vs sections in turn'],
+  ].map(([b, t]) => `<div class="stat"><b>${b}</b><span>${t}</span></div>`).join('');
+}
+function viewDtmf() {
+  $('snrv').textContent = $('snr').value + ' dB';
+  const keys = $('keys').value.toUpperCase().replace(/[^0-9*#A-D]/g, '').slice(0, 16);
+  if (!keys) { $('dstats').innerHTML = '<div class="stat"><span>Type keypad keys: 0–9, *, #, A–D.</span></div>'; return; }
+  let o; try { o = call('dtmf_demo', [...keys].map(c => c.charCodeAt(0)), keys.length, +$('snr').value, 1); } catch (e) { return fail(e); }
+  const nd = o[0], frames = o[1], len = o[2];
+  const got = String.fromCharCode(...o.subarray(3, 3 + nd));
+  const en = []; for (let b = 0; b < 8; b++) en.push(o.subarray(3 + nd + b * frames, 3 + nd + (b + 1) * frames));
+  D = { en, frames, sig: o.slice(3 + nd + 8 * frames, 3 + nd + 8 * frames + len) };
+  const ok = got === keys;
+  const esc = t => t.replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  $('dstats').innerHTML = `<div class="stat"><b class="big">${esc(keys)}</b><span>sent</span></div>` +
+    `<div class="stat"><b class="big">${esc(got) || '–'}</b><span>decoded</span></div>` +
+    `<div class="stat"><b>${ok ? '<span class="badge ok">● all keys right</span>' : '<span class="badge bad">▲ mismatch</span>'}</b><span>${ok ? 'at ' + $('snr').value + ' dB signal-to-noise' : 'too much noise for this decoder'}</span></div>`;
+  drawHeat();
+}
+function drawHeat() {
+  const svg = $('heat'), w = svg.clientWidth; if (!w || !D) return;
+  const labels = ['697', '770', '852', '941', '1209', '1336', '1477', '1633'];
+  const rh = 22, lw = 52, h = 8 * rh + 30; svg.style.height = h + 'px';
+  const mx = Math.max(...D.en.map(b => Math.max(...b))) || 1;
+  const cw = (w - lw) / D.frames;
+  let g = '';
+  D.en.forEach((b, i) => {
+    const y = i * rh + (i >= 4 ? 6 : 0);
+    g += `<text x="${lw - 8}" y="${y + rh / 2 + 4}" text-anchor="end" font-size="12" fill="var(--ink2)">${labels[i]}</text>`;
+    b.forEach((v, k) => { const a = Math.sqrt(v / mx); if (a > 0.04) g += `<rect x="${lw + k * cw}" y="${y + 1}" width="${Math.max(cw, 1)}" height="${rh - 2}" fill="var(--line)" opacity="${a.toFixed(2)}"/>`; });
+  });
+  g += `<text x="${lw}" y="${h - 6}" font-size="13" fill="var(--ink2)">time → (10 ms frames); rows: band-pass sheaf centre in Hz, row tones above, column tones below</text>`;
+  svg.innerHTML = g;
+}
+let actx = null, asrc = null;
+function play(samples, rate) {
+  try {
+    actx = actx || new AudioContext();
+    if (asrc) { try { asrc.stop(); } catch (e) {} }
+    const buf = actx.createBuffer(1, samples.length, rate);
+    const peak = Math.max(1e-9, ...samples.map(Math.abs));
+    buf.getChannelData(0).set(samples.map(v => 0.8 * v / peak));
+    asrc = actx.createBufferSource(); asrc.buffer = buf; asrc.connect(actx.destination); asrc.start();
+  } catch (e) { fail(new Error('audio playback is not available here: ' + e.message)); }
+}
+const A = { rate: 16000, x: null, y: null, name: 'built-in clip' };
+function clip() {
+  const r = A.rate, n = r * 6, x = new Float64Array(n);
+  const chords = [[261.63, 329.63, 392.0], [220.0, 261.63, 329.63], [174.61, 220.0, 261.63], [196.0, 246.94, 293.66]];
+  let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648 - 0.5;
+  for (let k = 0; k < n; k++) {
+    const t = k / r, c = chords[Math.floor(t / 1.5) % 4], tl = t % 1.5, env = Math.min(1, tl * 30) * Math.exp(-1.2 * tl);
+    let v = 0; for (const f of c) for (let h = 1; h <= 6; h++) v += Math.sin(2 * Math.PI * f * h * t) / (h * h);
+    x[k] = 0.12 * env * v + 0.25 * Math.sin(2 * Math.PI * 50 * t) + 0.1 * Math.sin(2 * Math.PI * 100 * t) + 0.06 * Math.sin(2 * Math.PI * 150 * t) + 0.05 * rnd();
+  }
+  return x;
+}
+function spectrum(x, fmax) {
+  const N = 4096, half = N / 2, acc = new Float64Array(half);
+  let segs = 0;
+  for (let s = 0; s + N <= x.length; s += N / 2) {
+    const re = new Float64Array(N), im = new Float64Array(N);
+    for (let i = 0; i < N; i++) re[i] = x[s + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
+    for (let i = 1, j = 0; i < N; i++) { let b = N >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; } }
+    for (let len = 2; len <= N; len <<= 1) {
+      const ang = -2 * Math.PI / len;
+      for (let i = 0; i < N; i += len) for (let k = 0; k < len / 2; k++) {
+        const wr = Math.cos(ang * k), wi = Math.sin(ang * k), a = i + k, b = a + len / 2;
+        const tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
+    for (let k = 0; k < half; k++) acc[k] += re[k] * re[k] + im[k] * im[k];
+    segs++;
+  }
+  const out = [];
+  const step = fmax < 2000 ? 1 : 2;
+  for (let k = 1; k < half; k += step) { const f = k * A.rate / N; if (f > fmax) break; out.push([f, 10 * Math.log10(acc[k] / Math.max(segs, 1) + 1e-12)]); }
+  return out;
+}
+function runAudio() {
+  if (!A.x) A.x = clip();
+  const pre = +$('afilt').value;
+  let y;
+  try {
+    y = pre === 0 ? call('audio_filter', [...F.b, ...F.a, ...A.x], F.b.length, F.a.length, A.x.length, 0, A.rate)
+      : call('audio_filter', A.x, 0, 0, A.x.length, pre, A.rate);
+  } catch (e) { return fail(e); }
+  A.y = y;
+  const fmax = pre === 4 ? 600 : A.rate / 2;
+  const sx = spectrum(A.x, fmax), sy = spectrum(y, fmax);
+  const top = Math.max(...sx.map(p => p[1]));
+  const series = [
+    { name: 'original', pts: sx, mark: 'line', c: '--s1' },
+    { name: 'filtered by the sheaf', pts: sy, mark: 'line', c: '--s2' },
+  ];
+  legend($('alegend'), series);
+  chart($('aspec'), { series, xl: 'frequency (Hz)', yl: 'power (dB)', yd: [top - 70, top + 3] });
+  $('asrc').textContent = `${A.name}, ${(A.x.length / A.rate).toFixed(1)} s at ${A.rate / 1000} kHz`;
+}
+$('hum50').addEventListener('click', () => { hum = 50; viewEcg(); });
+$('hum60').addEventListener('click', () => { hum = 60; viewEcg(); });
+$('ecgnew').addEventListener('click', () => { ecgSeed = (ecgSeed * 31 + 7) % 10007; viewEcg(); });
+$('keys').addEventListener('input', viewDtmf);
+$('snr').addEventListener('input', viewDtmf);
+$('dplay').addEventListener('click', () => { if (D) play(Array.from(D.sig), 8000); });
+$('afilt').addEventListener('change', runAudio);
+$('aorig').addEventListener('click', () => { if (A.x) play(Array.from(A.x), A.rate); });
+$('afilt-play').addEventListener('click', () => { if (A.y) play(Array.from(A.y), A.rate); });
+$('astop').addEventListener('click', () => { if (asrc) try { asrc.stop(); } catch (e) {} });
+$('afile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const raw = await f.arrayBuffer();
+    const tmp = new OfflineAudioContext(1, 1, A.rate);
+    const dec = await tmp.decodeAudioData(raw);
+    const len = Math.min(dec.length, Math.round(dec.duration * A.rate), 15 * A.rate);
+    const off = new OfflineAudioContext(1, Math.max(1, Math.round(Math.min(dec.duration, 15) * A.rate)), A.rate);
+    const src = off.createBufferSource(); src.buffer = dec; src.connect(off.destination); src.start();
+    const rendered = await off.startRendering();
+    A.x = Float64Array.from(rendered.getChannelData(0)).slice(0, Math.max(len, 2));
+    A.name = f.name.length > 40 ? f.name.slice(0, 37) + '…' : f.name;
+    runAudio();
+  } catch (err) { fail(new Error('could not decode that file: ' + err.message)); }
+});
+
+/* ---------- wiring ---------- */
+function fail(e) { const el = $('err'); el.style.display = 'block'; el.textContent = 'Computation failed: ' + e.message; }
+function update(heavy) {
+  $('err').style.display = 'none';
+  design(); drawZ(); drawMag();
+  if (S.tab === 'sections') viewSections();
+  if (S.tab === 'loop') viewLoop(false);
+  if (S.tab === 'faults') viewFaults(!heavy ? false : true);
+  if (S.tab === 'irregular') viewIrregular();
+  if (S.tab === 'real' && heavy && $('afilt').value === '0') runAudio();
+  if (heavy) save();
+}
+function show() {
+  const v = (location.hash || '#sections').slice(1);
+  S.tab = ['sections', 'loop', 'faults', 'irregular', 'real'].includes(v) ? v : 'sections';
+  for (const a of document.querySelectorAll('nav a')) a.setAttribute('aria-current', a.dataset.v === S.tab ? 'page' : 'false');
+  for (const el of document.querySelectorAll('.view')) el.classList.toggle('on', el.id === 'v-' + S.tab);
+  if (S.tab !== 'loop') L = null;
+  if (W) { update(false); if (S.tab === 'loop') viewLoop(true); if (S.tab === 'faults') viewFaults(true); if (S.tab === 'real') viewReal(); }
+}
+function save() { try { sessionStorage.setItem('sheaf-filters', JSON.stringify({ ...S, sel: null })); } catch (e) {} }
+
+$('preset').addEventListener('change', e => { hist.push(clone({ poles: S.poles, zeros: S.zeros })); Object.assign(S, clone(PRESETS[e.target.value]), { preset: e.target.value, sel: null }); update(true); });
+$('undo').addEventListener('click', () => { const h = hist.pop(); if (h) { Object.assign(S, h, { sel: null }); update(true); } });
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); $('undo').click(); } });
+const add = (k, it) => { const arr = k === 'p' ? S.poles : S.zeros; if (roots(arr).length + (it.real ? 1 : 2) > 6) return fail(new Error('this demo stops at order 6')); hist.push(clone({ poles: S.poles, zeros: S.zeros })); arr.push(it); S.sel = [k, arr.length - 1]; update(true); };
+$('addp').addEventListener('click', () => add('p', { r: 0.7, th: 1.2 }));
+$('addz').addEventListener('click', () => add('z', { r: 1, th: 2.2 }));
+$('addr').addEventListener('click', () => add('z', { real: true, x: 0.5 }));
+$('del').addEventListener('click', () => {
+  if (!S.sel) return;
+  const [k, i] = S.sel, arr = k === 'p' ? S.poles : S.zeros;
+  if (S.poles.length + S.zeros.length <= 1) return;
+  hist.push(clone({ poles: S.poles, zeros: S.zeros })); arr.splice(i, 1); S.sel = null; update(true);
+});
+$('input').addEventListener('change', e => { S.input = +e.target.value; viewSections(); save(); });
+$('printed').addEventListener('click', e => { S.printed = !S.printed; e.target.setAttribute('aria-pressed', S.printed); viewSections(); save(); });
+$('P').addEventListener('input', e => { S.P = +e.target.value; drawZ(); viewLoop(false); save(); });
+$('snap').addEventListener('click', () => {
+  hist.push(clone({ poles: S.poles, zeros: S.zeros }));
+  const i = S.poles.findIndex(p => !p.real); const it = { r: 1, th: 2 * Math.PI / S.P };
+  if (i >= 0) S.poles[i] = it; else S.poles.push(it);
+  update(true); viewLoop(true);
+});
+$('fout').addEventListener('click', () => { S.fch = 1; viewFaults(true); });
+$('fin').addEventListener('click', () => { S.fch = 0; viewFaults(true); });
+$('fsize').addEventListener('input', e => { S.fsize = +e.target.value; $('fsv').textContent = S.fsize.toFixed(2); });
+$('freset').addEventListener('click', () => { S.faults = []; viewFaults(true); save(); });
+$('cut').addEventListener('input', e => { S.cut = +e.target.value; viewIrregular(); });
+$('burst').addEventListener('input', e => { S.burst = +e.target.value; viewIrregular(); });
+$('reseed').addEventListener('click', () => { S.seed = (S.seed * 7 + 3) % 100000; viewIrregular(); save(); });
+for (const id of ['time', 'mag', 'lgain', 'fy', 'fr', 'irr', 'ecg', 'aspec']) hover($(id));
+addEventListener('hashchange', show);
+const ro = new ResizeObserver(() => { if (!W) return; drawZ(); for (const id of ['time', 'mag', 'lgain', 'fy', 'fr', 'irr', 'ecg', 'aspec']) { const s = $(id); if (s._spec) chart(s, s._spec); } if (S.tab === 'sections') viewSections(); if (S.tab === 'loop' && L) viewLoop(true); if (S.tab === 'real' && D) drawHeat(); });
+ro.observe(document.body);
+
+function syncControls() {
+  $('preset').value = S.preset; $('input').value = S.input; $('printed').setAttribute('aria-pressed', S.printed);
+  $('P').value = S.P; $('fsize').value = S.fsize; $('cut').value = S.cut; $('burst').value = S.burst;
+}
+async function start(saved) {
+  if (saved && saved.poles) S = { ...S, ...saved, sel: null };
+  syncControls();
+  try {
+    const r = await fetch('sheaf.wasm');
+    if (!r.ok) throw new Error('could not load sheaf.wasm (' + r.status + ')');
+    const { instance } = await WebAssembly.instantiate(await r.arrayBuffer(), {});
+    W = instance.exports;
+  } catch (e) { return fail(e); }
+  show();
+}
+let saved = {}; try { saved = JSON.parse(sessionStorage.getItem('sheaf-filters')) || {}; } catch (e) {}
+start(saved);
+}
+</script>
+</body>
+</html>

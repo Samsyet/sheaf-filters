@@ -551,6 +551,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheaf-wasm"
+version = "0.1.0"
+dependencies = [
+ "nalgebra",
+ "sheaf-filters",
+]
+
+[[package]]
 name = "simba"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

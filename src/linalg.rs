@@ -37,13 +37,13 @@ impl Svd {
         let tol = f64::EPSILON * 4.0;
         for _sweep in 0..80 {
             let mut rotated = false;
+            // squared column norms, refreshed every sweep and updated in
+            // closed form after each rotation (saves two of three dot products)
+            let mut nrm: Vec<f64> = (0..n).map(|k| w.column(k).norm_squared()).collect();
             for p in 0..n {
                 for q in p + 1..n {
-                    let (alpha, beta, gamma) = {
-                        let wp = w.column(p);
-                        let wq = w.column(q);
-                        (wp.norm_squared(), wq.norm_squared(), wp.dot(&wq))
-                    };
+                    let (alpha, beta) = (nrm[p], nrm[q]);
+                    let gamma = w.column(p).dot(&w.column(q));
                     if gamma == 0.0 || gamma.abs() <= tol * (alpha * beta).sqrt() {
                         continue;
                     }
@@ -54,6 +54,8 @@ impl Svd {
                     let s = c * t;
                     rotate(&mut w, m, p, q, c, s);
                     rotate(&mut v, n, p, q, c, s);
+                    nrm[p] = (alpha - t * gamma).max(0.0);
+                    nrm[q] = (beta + t * gamma).max(0.0);
                 }
             }
             if !rotated {

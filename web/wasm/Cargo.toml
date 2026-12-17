@@ -1,0 +1,14 @@
+[package]
+name = "sheaf-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "WebAssembly bindings of sheaf-filters for the interactive demo"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sheaf-filters = { path = "../..", default-features = false }
+nalgebra = "0.35"

@@ -15,6 +15,7 @@
 //! consistency, gluing around loops) becomes a statement about filters.
 //!
 //! Modules:
+//! - [`applications`]: real filtering jobs (ECG clean-up, DTMF decoding, block streaming).
 //! - [`complex`]: oriented 1-dimensional simplicial complexes (lines, cycles, trees) and their Betti numbers.
 //! - [`sheaf`]: cellular sheaves, the coboundary, sheaf Laplacian, cohomology, consistency.
 //! - [`lti`]: reference LTI filters (difference equation, frequency response, poles).
@@ -27,6 +28,7 @@
 //! - [`plot`]: small SVG plotting helper used by the examples.
 //! - [`prng`]: a tiny deterministic random number generator for demos.
 
+pub mod applications;
 pub mod complex;
 pub mod fault;
 pub mod filter_sheaf;
@@ -34,6 +36,7 @@ pub mod irregular;
 pub mod linalg;
 pub mod lti;
 pub mod periodic;
+#[cfg(feature = "plot")]
 pub mod plot;
 pub mod prng;
 pub mod realization;

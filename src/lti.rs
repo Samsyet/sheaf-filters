@@ -152,6 +152,79 @@ impl Lti {
             ],
         )
     }
+
+    /// One of the RBJ "Audio EQ Cookbook" biquads. `f0` is the centre or
+    /// corner frequency as a fraction of the sample rate.
+    pub fn biquad(kind: Biquad, f0: f64, q: f64) -> Result<Self> {
+        if !(f0 > 0.0 && f0 < 0.5 && q > 0.0) {
+            return Err(Error::Invalid("need 0 < f0 < 0.5 and q > 0".into()));
+        }
+        let w = 2.0 * std::f64::consts::PI * f0;
+        let (sw, cw) = w.sin_cos();
+        let alpha = sw / (2.0 * q);
+        let a = [1.0 + alpha, -2.0 * cw, 1.0 - alpha];
+        let b = match kind {
+            Biquad::Lowpass => [(1.0 - cw) / 2.0, 1.0 - cw, (1.0 - cw) / 2.0],
+            Biquad::Highpass => [(1.0 + cw) / 2.0, -(1.0 + cw), (1.0 + cw) / 2.0],
+            Biquad::Bandpass => [alpha, 0.0, -alpha],
+            Biquad::Notch => [1.0, -2.0 * cw, 1.0],
+        };
+        Self::new(&b, &a)
+    }
+
+    /// Butterworth low- or high-pass of any order as second-order sections
+    /// (plus one first-order section for odd orders): analog prototype
+    /// poles, bilinear transform, cutoff `fc` (fraction of the sample rate)
+    /// prewarped so the −3 dB point lands exactly on it.
+    pub fn butterworth(order: usize, fc: f64, highpass: bool) -> Result<Vec<Self>> {
+        if order == 0 || !(fc > 0.0 && fc < 0.5) {
+            return Err(Error::Invalid("need order ≥ 1 and 0 < fc < 0.5".into()));
+        }
+        let k = (std::f64::consts::PI * fc).tan();
+        let mut out = Vec::new();
+        for i in 0..order / 2 {
+            // analog section s² + a₁ s + 1, a₁ = 2 sin((2i+1)π / 2n)
+            let a1 = 2.0 * ((2 * i + 1) as f64 * std::f64::consts::PI / (2 * order) as f64).sin();
+            let den = [
+                1.0 + a1 * k + k * k,
+                2.0 * (k * k - 1.0),
+                1.0 - a1 * k + k * k,
+            ];
+            let num = if highpass {
+                [1.0, -2.0, 1.0]
+            } else {
+                [k * k, 2.0 * k * k, k * k]
+            };
+            out.push(Self::new(&num, &den)?);
+        }
+        if order % 2 == 1 {
+            let den = [1.0 + k, k - 1.0];
+            let num = if highpass { [1.0, -1.0] } else { [k, k] };
+            out.push(Self::new(&num, &den)?);
+        }
+        Ok(out)
+    }
+}
+
+/// The RBJ biquad shapes offered by [`Lti::biquad`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Biquad {
+    /// Second-order low-pass.
+    Lowpass,
+    /// Second-order high-pass.
+    Highpass,
+    /// Band-pass with 0 dB peak gain.
+    Bandpass,
+    /// Notch (band-stop) with unit gain away from `f0`.
+    Notch,
+}
+
+/// Gain of a cascade of sections at `ω`.
+pub fn cascade_gain(sections: &[Lti], omega: f64) -> f64 {
+    sections
+        .iter()
+        .map(|s| s.frequency_response(omega).norm())
+        .product()
 }
 
 #[cfg(test)]
@@ -176,6 +249,34 @@ mod tests {
             .norm();
         assert!((g - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
         assert!(f.is_stable());
+    }
+
+    #[test]
+    fn butterworth_any_order() {
+        use std::f64::consts::{FRAC_1_SQRT_2, PI};
+        for order in 1..=7 {
+            for hp in [false, true] {
+                let sos = Lti::butterworth(order, 0.12, hp).unwrap();
+                let at = |f: f64| cascade_gain(&sos, 2.0 * PI * f);
+                assert!((at(0.12) - FRAC_1_SQRT_2).abs() < 1e-10, "order {order}");
+                let pass = if hp { at(0.4999) } else { at(0.0) };
+                assert!((pass - 1.0).abs() < 1e-6);
+                // maximally flat: the stop-band falls off as 6·order dB/octave
+                let stop = if hp { at(0.01) } else { at(0.45) };
+                assert!(stop < 0.1);
+                assert!(sos.iter().all(Lti::is_stable));
+            }
+        }
+    }
+
+    #[test]
+    fn rbj_notch_and_bandpass() {
+        use std::f64::consts::PI;
+        let n = Lti::biquad(Biquad::Notch, 0.1, 10.0).unwrap();
+        assert!(n.frequency_response(2.0 * PI * 0.1).norm() < 1e-12);
+        assert!((n.frequency_response(0.0).norm() - 1.0).abs() < 1e-12);
+        let b = Lti::biquad(Biquad::Bandpass, 0.1, 10.0).unwrap();
+        assert!((b.frequency_response(2.0 * PI * 0.1).norm() - 1.0).abs() < 1e-12);
     }
 
     #[test]

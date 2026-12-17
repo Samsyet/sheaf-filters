@@ -13,7 +13,10 @@
 
 use crate::linalg::Svd;
 use crate::{CellularSheaf, Complex, Error, Lti, Result, StateSpace};
-use nalgebra::{DMatrix, DVector};
+use nalgebra::{DMatrix, DVector, Dyn, linalg::LU};
+
+/// The last stalk system `[F_{h◁e}; i]` and its LU factorisation.
+type StalkSolver = Option<(DMatrix<f64>, LU<f64, Dyn, Dyn>)>;
 
 /// Which output map `o` to use in Essl's IIR construction.
 ///
@@ -259,11 +262,15 @@ impl TopologicalFilter {
                 "run_on_line needs a line complex 0→1→…".into(),
             ));
         }
+        // The system [F_{h◁e}; i] is the same on every edge of a
+        // time-invariant filter, so its LU factorisation is cached and only
+        // recomputed when the maps change (e.g. irregular sampling).
+        let mut cache: StalkSolver = None;
         let mut stalks = Vec::with_capacity(t_len);
-        stalks.push(self.extend(self.sheaf.head_map(0), initial, 0, u[0])?);
+        stalks.push(self.extend(&mut cache, self.sheaf.head_map(0), initial, 0, u[0])?);
         for e in 0..t_len - 1 {
             let z = self.sheaf.tail_map(e) * &stalks[e];
-            stalks.push(self.extend(self.sheaf.head_map(e), &z, e + 1, u[e + 1])?);
+            stalks.push(self.extend(&mut cache, self.sheaf.head_map(e), &z, e + 1, u[e + 1])?);
         }
         let c = self.sheaf.stack(&stalks)?;
         let y = self.outputs(&c);
@@ -272,6 +279,7 @@ impl TopologicalFilter {
 
     fn extend(
         &self,
+        cache: &mut StalkSolver,
         head: &DMatrix<f64>,
         z: &DVector<f64>,
         v: usize,
@@ -286,12 +294,59 @@ impl TopologicalFilter {
         let mut m = DMatrix::zeros(d, d);
         m.view_mut((0, 0), (d - 1, d)).copy_from(head);
         m.set_row(d - 1, &self.input_maps[v].transpose());
+        if cache.as_ref().is_none_or(|(cm, _)| *cm != m) {
+            let lu = m.clone().lu();
+            if !lu.is_invertible() {
+                return Err(Error::Singular(format!("vertex {v}: stalk not determined")));
+            }
+            *cache = Some((m, lu));
+        }
         let mut rhs = DVector::zeros(d);
         rhs.rows_mut(0, d - 1).copy_from(z);
         rhs[d - 1] = u;
-        m.lu()
-            .solve(&rhs)
+        cache
+            .as_ref()
+            .and_then(|(_, lu)| lu.solve(&rhs))
             .ok_or_else(|| Error::Singular(format!("vertex {v}: stalk not determined")))
+    }
+
+    /// Zero-phase filtering: extend a section along the line, then along the
+    /// same line with its **orientation reversed**, and reverse back
+    /// (the sheaf version of `filtfilt`). The magnitude response is squared
+    /// and the phase cancels, so features are not delayed.
+    pub fn run_zero_phase(&self, u: &[f64]) -> Result<Vec<f64>> {
+        let k0 = self.sheaf.head_map(0).nrows();
+        let zero = DVector::zeros(k0);
+        let (_, y) = self.run_on_line(u, &zero)?;
+        let rev: Vec<f64> = y.into_iter().rev().collect();
+        let (_, z) = self.run_on_line(&rev, &zero)?;
+        Ok(z.into_iter().rev().collect())
+    }
+
+    /// A basis of the global sections of a filter on a line, built by
+    /// streaming instead of by a null-space computation.
+    ///
+    /// On a line every section is determined by its initial edge value and
+    /// its inputs, so `H⁰ ≅ ℝ^{k₀} ⊕ ℝ^{T}`, and the sections obtained from
+    /// unit initial values and unit input impulses form a basis (not
+    /// orthonormal). Cost `O(T²)` instead of the `O(T³)` of an SVD.
+    pub fn line_section_basis(&self) -> Result<DMatrix<f64>> {
+        let t_len = self.sheaf.complex().n_vertices();
+        let k0 = self.sheaf.head_map(0).nrows();
+        let mut basis = DMatrix::zeros(self.sheaf.dim_c0(), k0 + t_len);
+        let zeros = vec![0.0; t_len];
+        for k in 0..k0 {
+            let mut init = DVector::zeros(k0);
+            init[k] = 1.0;
+            basis.set_column(k, &self.run_on_line(&zeros, &init)?.0);
+        }
+        let init = DVector::zeros(k0);
+        for t in 0..t_len {
+            let mut u = zeros.clone();
+            u[t] = 1.0;
+            basis.set_column(k0 + t, &self.run_on_line(&u, &init)?.0);
+        }
+        Ok(basis)
     }
 
     /// Finds a global section with prescribed inputs by solving one linear
@@ -312,9 +367,25 @@ impl TopologicalFilter {
         u: &[f64],
         pins: &[(usize, DMatrix<f64>, DVector<f64>)],
     ) -> Result<GlobalSolve> {
+        let pin_values: Vec<DVector<f64>> = pins.iter().map(|p| p.2.clone()).collect();
+        let mut all = self.solve_global_many(&[u.to_vec()], pins, &[pin_values])?;
+        Ok(all.remove(0))
+    }
+
+    /// [`solve_global`](Self::solve_global) for many right-hand sides at
+    /// once: the system matrix depends only on the sheaf and on *which*
+    /// stalks are pinned, so it is factored (one SVD) and reused.
+    /// `pins` fixes the pinned rows; `pin_values[k]` gives their values for
+    /// the `k`-th input (the values stored in `pins` are ignored).
+    pub fn solve_global_many(
+        &self,
+        inputs: &[Vec<f64>],
+        pins: &[(usize, DMatrix<f64>, DVector<f64>)],
+        pin_values: &[Vec<DVector<f64>>],
+    ) -> Result<Vec<GlobalSolve>> {
         let nv = self.sheaf.complex().n_vertices();
-        if u.len() != nv {
-            return Err(Error::Invalid("need one input sample per vertex".into()));
+        if pin_values.len() != inputs.len() {
+            return Err(Error::Invalid("one set of pin values per input".into()));
         }
         let vo = self.sheaf.vertex_offsets();
         let dims = self.sheaf.vertex_dims();
@@ -323,35 +394,51 @@ impl TopologicalFilter {
         let rows = delta.nrows() + nv + pin_rows;
         let cols = self.sheaf.dim_c0();
         let mut m = DMatrix::zeros(rows, cols);
-        let mut rhs = DVector::zeros(rows);
         m.view_mut((0, 0), delta.shape()).copy_from(&delta);
         let mut r = delta.nrows();
         for v in 0..nv {
             m.view_mut((r, vo[v]), (1, dims[v]))
                 .copy_from(&self.input_maps[v].transpose());
-            rhs[r] = u[v];
             r += 1;
         }
-        for (v, p, val) in pins {
-            if *v >= nv || p.ncols() != dims[*v] || p.nrows() != val.len() {
+        for (v, p, _) in pins {
+            if *v >= nv || p.ncols() != dims[*v] {
                 return Err(Error::Invalid("pin does not match its vertex stalk".into()));
             }
             m.view_mut((r, vo[*v]), p.shape()).copy_from(p);
-            rhs.rows_mut(r, val.len()).copy_from(val);
             r += p.nrows();
         }
         let svd = Svd::new(&m);
         let tol = svd.default_tol();
-        let rank = svd.rank(tol);
-        let c = svd.solve(&rhs, tol);
-        let residual = (&m * &c - &rhs).norm();
-        let outputs = self.outputs(&c);
-        Ok(GlobalSolve {
-            cochain: c,
-            outputs,
-            nullity: cols - rank,
-            residual,
-        })
+        let nullity = cols - svd.rank(tol);
+        let mut out = Vec::with_capacity(inputs.len());
+        for (u, vals) in inputs.iter().zip(pin_values) {
+            if u.len() != nv || vals.len() != pins.len() {
+                return Err(Error::Invalid(
+                    "need one input sample per vertex and one value per pin".into(),
+                ));
+            }
+            let mut rhs = DVector::zeros(rows);
+            rhs.rows_mut(delta.nrows(), nv).copy_from_slice(u);
+            let mut r = delta.nrows() + nv;
+            for ((_, p, _), val) in pins.iter().zip(vals) {
+                if val.len() != p.nrows() {
+                    return Err(Error::Invalid("pin value has the wrong length".into()));
+                }
+                rhs.rows_mut(r, val.len()).copy_from(val);
+                r += val.len();
+            }
+            let c = svd.solve(&rhs, tol);
+            let residual = (&m * &c - &rhs).norm();
+            let outputs = self.outputs(&c);
+            out.push(GlobalSolve {
+                cochain: c,
+                outputs,
+                nullity,
+                residual,
+            });
+        }
+        Ok(out)
     }
 }
 
@@ -384,6 +471,17 @@ mod tests {
             assert!((essl.output_map(v) - ss.output_map(v)).norm() < 1e-15);
             assert_eq!(essl.input_map(v), ss.input_map(v));
         }
+    }
+
+    #[test]
+    fn streamed_basis_spans_the_global_sections() {
+        let f = Lti::new(&[0.3, -0.1, 0.2], &[1.0, -0.5, 0.3]).unwrap();
+        let tf = TopologicalFilter::essl_iir(&f, 12, PaperOutputMap::Corrected).unwrap();
+        let b = tf.line_section_basis().unwrap();
+        let k = tf.sheaf().global_sections();
+        assert_eq!(b.ncols(), k.ncols());
+        assert!((tf.sheaf().coboundary() * &b).norm() < 1e-12);
+        assert_eq!(crate::numerical_rank(&b), b.ncols());
     }
 
     #[test]

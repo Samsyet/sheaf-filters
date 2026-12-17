@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "web/wasm"]
+
 [package]
 name = "sheaf-filters"
 version = "0.1.0"
@@ -9,13 +12,41 @@ categories = ["mathematics", "science"]
 
 [dependencies]
 nalgebra = "0.35"
-plotters = { version = "0.3.7", default-features = false, features = ["svg_backend", "line_series", "point_series"] }
+plotters = { version = "0.3.7", optional = true, default-features = false, features = ["svg_backend", "line_series", "point_series"] }
+
+[features]
+default = ["plot"]
+# SVG figures for the examples; off for the WebAssembly build
+plot = ["dep:plotters"]
 
 [dev-dependencies]
 proptest = "1.12.0"
+
+[profile.release]
+lto = true
 
 [profile.dev.package."*"]
 opt-level = 2
 
 [profile.test]
 opt-level = 3
+
+[[example]]
+name = "paper_erratum"
+required-features = ["plot"]
+
+[[example]]
+name = "irregular"
+required-features = ["plot"]
+
+[[example]]
+name = "periodic"
+required-features = ["plot"]
+
+[[example]]
+name = "fault"
+required-features = ["plot"]
+
+[[example]]
+name = "real_world"
+required-features = ["plot"]

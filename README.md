@@ -8,6 +8,12 @@ detection.
 
 ![Impulse response with the paper's printed output map vs the corrected one](figures/paper_erratum.svg)
 
+**Interactive demo:** `web/` is a single page that runs this library compiled
+to WebAssembly. You drag poles and zeros and watch the sections, the loop
+analysis, fault finding, irregular sampling and real-world filtering update live.
+Run it with `web/build.sh && cd web && python3 -m http.server`, then open
+<http://localhost:8000>.
+
 ## The idea in one paragraph
 
 Put a vertex at every sample instant and an edge between consecutive samples.
@@ -159,6 +165,42 @@ injected faults (sample, channel, size):      flagged by the sheaf fit:
    121  output -0.350                             121  output -0.350
 ```
 
+### 6. It is a general filter type: real filtering jobs
+
+Standard designs (Butterworth filters of any order, RBJ biquads, chains of
+them) become state-space sheaves too. A chain is **one** sheaf: series
+connection is a direct sum of the state stalks over the same line, glued by a
+coupling block. The jobs below run through the same section-extension code as
+everything else. The signals are synthetic, so the true answer is known.
+
+![ECG cleaned by one sheaf](figures/ecg.svg)
+
+```
+$ cargo run --release --example real_world
+ECG clean-up chain: 4 sections, one sheaf with stalk dimension 9
+  max |one sheaf - sections in turn| = 1.2e-12
+  rms error vs clean ECG: recorded 0.270 mV, cleaned 0.018 mV
+
+Keypad tones, 8 band-pass sheaves:
+  sent 0123456789   SNR   20 dB  decoded 0123456789   ok
+  sent *#ABCD       SNR   10 dB  decoded *#ABCD       ok
+  sent 8005550199   SNR    3 dB  decoded 8005550199   ok
+  sent 911          SNR    0 dB  decoded 911          ok
+```
+
+- **ECG**: 0.5 Hz high-pass (baseline wander), a 50/60 Hz notch (mains hum)
+  and a 40 Hz low-pass (muscle noise) in one 8th-order sheaf. It runs
+  zero-phase: along the line, then along the line with its orientation
+  reversed, so the heartbeats are not delayed.
+- **DTMF**: eight RBJ band-pass sheaves decode phone keypad tones, correct down
+  to 0 dB signal-to-noise.
+- **Long recordings**: `stream_in_blocks` filters in blocks, carrying each
+  block's last edge value into the next as its initial condition. Gluing these
+  local sections reproduces the global one exactly.
+- **Audio** (in the web demo): hum removal, telephone band, low-pass and
+  high-pass, or your own z-plane design, on a built-in clip or your own file,
+  with playback.
+
 ## Numerical notes
 
 - Ranks, null spaces and least-squares solves use a **one-sided Jacobi SVD**
@@ -181,7 +223,9 @@ injected faults (sample, channel, size):      flagged by the sheaf fit:
 | `irregular` | matrix exponential, per-edge ZOH discretisation, RK4 reference |
 | `periodic` | cycle complexes, monodromy, periodic steady state |
 | `fault` | ℓ¹ section fitting for fault localisation |
+| `applications` | ECG clean-up, DTMF decoding, block streaming |
 | `linalg` | one-sided Jacobi SVD |
+| `web/` | WebAssembly bindings (`web/wasm`) and the interactive page |
 
 ## Running
 
@@ -191,14 +235,14 @@ cargo run --release --example verify       # 2,000 random filters, all construct
 cargo run --release --example paper_erratum
 cargo run --release --example irregular
 cargo run --release --example periodic
-cargo run --release --example fault        # each example writes its figure to figures/
+cargo run --release --example fault
+cargo run --release --example real_world   # each example writes its figure to figures/
 ```
 
 ## Roadmap
 
 - Fixed-point (Q15/Q31) sheaves: coefficient quantisation and limit cycles seen as perturbed restriction maps.
 - Trees and general graphs: filters that branch and merge (sensor networks), with $H^1$ as the obstruction to merging.
-- An interactive WebAssembly demo: drag poles and zeros and watch the sections update.
 - `no_std` streaming core for microcontrollers.
 
 ## References
