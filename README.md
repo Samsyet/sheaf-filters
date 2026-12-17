@@ -27,29 +27,29 @@ sheaves, which can be answered on any shape, not just a line.
 
 ## The maths
 
-A cellular sheaf $\mathcal F$ on a graph assigns $\mathcal F(v)=\mathbb R^{d_v}$
-to vertices, $\mathcal F(e)=\mathbb R^{k_e}$ to edges, and a linear map
-$\mathcal F_{v\trianglelefteq e}:\mathcal F(v)\to\mathcal F(e)$ to each incidence. The
+A cellular sheaf $`\mathcal{F}`$ on a graph assigns $`\mathcal{F}(v)=\mathbb{R}^{d_v}`$
+to vertices, $`\mathcal{F}(e)=\mathbb{R}^{k_e}`$ to edges, and a linear map
+$`\mathcal{F}_{v\trianglelefteq e}:\mathcal{F}(v)\to\mathcal{F}(e)`$ to each incidence. The
 coboundary collects all agreement conditions:
 
-$$
-(\delta c)_e \;=\; \mathcal F_{h\trianglelefteq e}\,c_h \;-\; \mathcal F_{t\trianglelefteq e}\,c_t ,
+```math
+(\delta c)_e \;=\; \mathcal{F}_{h\trianglelefteq e}\,c_h \;-\; \mathcal{F}_{t\trianglelefteq e}\,c_t ,
 \qquad e=(t\to h),
-$$
+```
 
-so that global sections are $H^0=\ker\delta$, and $H^1=C^1/\operatorname{im}\delta$
+so that global sections are $`H^0=\ker\delta`$, and $`H^1=C^1/\mathrm{im}\,\delta`$
 measures the obstructions to gluing.
 
-For a state-space system $x_{n+1}=Ax_n+Bu_n,\; y_n=Cx_n+Du_n$, take vertex stalks
-$(x_n,u_n)\in\mathbb R^{N+1}$ and edge stalks $\mathbb R^{N}$, with
+For a state-space system $`x_{n+1}=Ax_n+Bu_n,\; y_n=Cx_n+Du_n`$, take vertex stalks
+$`(x_n,u_n)\in\mathbb{R}^{N+1}`$ and edge stalks $`\mathbb{R}^{N}`$, with
 
-$$
-\mathcal F_{t\trianglelefteq e} = \begin{bmatrix}A & B\end{bmatrix},\qquad
-\mathcal F_{h\trianglelefteq e} = \begin{bmatrix}I & 0\end{bmatrix},\qquad
+```math
+\mathcal{F}_{t\trianglelefteq e} = \begin{bmatrix}A & B\end{bmatrix},\qquad
+\mathcal{F}_{h\trianglelefteq e} = \begin{bmatrix}I & 0\end{bmatrix},\qquad
 i = (0,\dots,0,1),\qquad o = (C,\;D).
-$$
+```
 
-Agreement on edge $e$ says $x_{n+1}=Ax_n+Bu_n$: **global sections are
+Agreement on edge $`e`$ says $`x_{n+1}=Ax_n+Bu_n`$: **global sections are
 trajectories**. Essl's IIR construction (eqs. 16–18) is exactly this sheaf for
 the direct-form-II (controllable canonical) realization. The test
 `essl_corrected_is_the_direct_form_ii_state_space_sheaf` checks this matrix by
@@ -60,17 +60,17 @@ matrix.
 ### 1. The paper's output maps, as printed, compute a different filter
 
 Eq. (19) gives the pole-zero output map as
-$o(x_0,\dots,x_{N-1},x)=b_0x+\sum_i b_i x_{N-i}$. That is the FIR map (6)
-unchanged. In direct form II the $b_0$ tap must multiply the *new internal
-sample* $w=x-\sum_j a_j x_{N-j}$, not the raw input $x$. Likewise, the all-pole
-map (14), $x_{N-1}+x$, should be $w$. As printed, neither reproduces the paper's
+$`o(x_0,\dots,x_{N-1},x)=b_0x+\sum_i b_i x_{N-i}`$. That is the FIR map (6)
+unchanged. In direct form II the $`b_0`$ tap must multiply the *new internal
+sample* $`w=x-\sum_j a_j x_{N-j}`$, not the raw input $`x`$. Likewise, the all-pole
+map (14), $`x_{N-1}+x`$, should be $`w`$. As printed, neither reproduces the paper's
 own difference equations (7) and (15) once there is feedback. The corrected map is
 
-$$
+```math
 o(x_0,\dots,x_{N-1},x) \;=\; b_0\Bigl(x-\sum_{j=1}^{N}a_jx_{N-j}\Bigr)+\sum_{i=1}^{N}b_ix_{N-i}.
-$$
+```
 
-The error of the printed version is exactly $b_0\,(u-w)$, where $w=u/A(z)$. A
+The error of the printed version is exactly $`b_0\,(u-w)`$, where $`w=u/A(z)`$. A
 property test checks this identity on hundreds of random filters. The
 construction and the theorem (finite-dimensional stalks suffice) are unaffected.
 
@@ -101,11 +101,11 @@ worst error relative to (1 + max|y|):
 Two independent ways of computing a section agree:
 
 - **Streaming**: extend the section edge by edge, solving
-  $[\mathcal F_{h\trianglelefteq e};\,i]\,c_{n+1}=[\mathcal F_{t\trianglelefteq e}c_n;\,u_{n+1}]$.
-  This is ordinary filtering, $O(T)$.
-- **Global**: solve $\delta c=0$ with the input maps pinned, on the whole
+  $`[\mathcal{F}_{h\trianglelefteq e};\,i]\,c_{n+1}=[\mathcal{F}_{t\trianglelefteq e}c_n;\,u_{n+1}]`$.
+  This is ordinary filtering, $`O(T)`$.
+- **Global**: solve $`\delta c=0`$ with the input maps pinned, on the whole
   complex at once. Without an initial condition the solution space has
-  dimension exactly $N$ (the free initial state), and $\dim H^0=T+N$. Both
+  dimension exactly $`N`$ (the free initial state), and $`\dim H^0=T+N`$. Both
   facts are tested.
 
 ### 3. Irregular and event-based sampling
@@ -113,9 +113,15 @@ Two independent ways of computing a section agree:
 Essl notes that a line complex carries no metric, so irregular sampling "fits".
 This crate supplies the metric. A continuous-time system is discretised
 **separately on every edge** with that edge's time step,
-$A_e=e^{A\Delta t_e}$, $B_e=\int_0^{\Delta t_e}e^{As}\,ds\,B$. Both come from one
-matrix exponential of $\begin{bsmallmatrix}A&B\\0&0\end{bsmallmatrix}\Delta t_e$,
-computed by Padé scaling-and-squaring. The result is exact for held inputs at
+$`A_e=e^{A\Delta t_e}`$ and $`B_e=\int_0^{\Delta t_e}e^{As}\,ds\,B`$. Both come from one
+matrix exponential, computed by Padé scaling-and-squaring:
+
+```math
+\exp\left(\begin{bmatrix}A & B\\ 0 & 0\end{bmatrix}\Delta t_e\right)
+= \begin{bmatrix}A_e & B_e\\ 0 & I\end{bmatrix}.
+```
+
+The result is exact for held inputs at
 any spacing.
 
 ![Butterworth low-pass on irregularly sampled data](figures/irregular.svg)
@@ -128,12 +134,12 @@ max |uniform-rate shortcut - RK4| = 1.7e0
 
 ### 4. Loops: periodic steady state and resonance via cohomology
 
-Glue the end of a line back to its start and you get the cycle $C_P$. A global
-section there is a $P$-periodic trajectory, and with no first vertex there is
+Glue the end of a line back to its start and you get the cycle $`C_P`$. A global
+section there is a $`P`$-periodic trajectory, and with no first vertex there is
 nothing to recurse from. Going once round the loop multiplies the state by the
-monodromy $A^P$. The periodic response to a periodic input is **unique iff
-$I-A^P$ is invertible**, i.e. iff no pole is a $P$-th root of unity. For any
-maps, $\dim H^0-\dim H^1=P$ (Euler characteristic).
+monodromy $`A^P`$. The periodic response to a periodic input is **unique iff
+$`I-A^P`$ is invertible**, i.e. iff no pole is a $`P`$-th root of unity. For any
+maps, $`\dim H^0-\dim H^1=P`$ (Euler characteristic).
 
 ![Gain read off periodic sections vs the frequency response](figures/periodic.svg)
 
@@ -152,7 +158,7 @@ sections, and read existence and uniqueness off the linear algebra.
 
 If both the input and the output of a known filter are measured, clean data is
 a global section. A glitch makes the record inconsistent. Fitting a section in
-the $\ell^1$ sense (IRLS), then refitting by least squares without the flagged
+the $`\ell^1`$ sense (IRLS), then refitting by least squares without the flagged
 samples, locates each fault in time and channel and measures its size. The
 initial state is unknown throughout.
 
@@ -208,7 +214,7 @@ Keypad tones, 8 band-pass sheaves:
   0.35's SVD reconstructs the input with an error of about 1e-4. Exact-section
   solves need better than that. The failing matrix is kept as a regression test.
 - The resonance test uses an absolute-scale criterion on
-  $\sigma_{\min}(I-A^P)$, because at an exact resonance that matrix is pure
+  $`\sigma_{\min}(I-A^P)`$, because at an exact resonance that matrix is pure
   rounding error and a relative rank test would be fooled.
 
 ## Layout
@@ -242,7 +248,7 @@ cargo run --release --example real_world   # each example writes its figure to f
 ## Roadmap
 
 - Fixed-point (Q15/Q31) sheaves: coefficient quantisation and limit cycles seen as perturbed restriction maps.
-- Trees and general graphs: filters that branch and merge (sensor networks), with $H^1$ as the obstruction to merging.
+- Trees and general graphs: filters that branch and merge (sensor networks), with $`H^1`$ as the obstruction to merging.
 - `no_std` streaming core for microcontrollers.
 
 ## References
