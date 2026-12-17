@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ac72ea863bfc9e31e4635d6454dafa93b8e5a412f677705708245f9234001e72 # shrinks to f = Lti { b: [0.0, -1.6726887619668056], a: [1.0, -0.06733817601113573] }, u = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5888345006433651, 0.0]
