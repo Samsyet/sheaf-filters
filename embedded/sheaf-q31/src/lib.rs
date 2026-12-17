@@ -396,7 +396,7 @@ mod tests {
                 .collect();
             let mut det = Detector::new();
             let mut found = Vec::new();
-            for b in bytes.chunks_exact(2) {
+            for b in bytes.as_chunks::<2>().0 {
                 det.push(i16::from_le_bytes([b[0], b[1]]), |r| found.push(r));
             }
             found.sort_unstable();

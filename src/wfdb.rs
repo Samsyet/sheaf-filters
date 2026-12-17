@@ -120,7 +120,7 @@ fn unpack_212(bytes: &[u8], n_sig: usize, n: usize) -> Vec<Vec<i32>> {
     let total = n * n_sig;
     let sext = |v: i32| if v & 0x800 != 0 { v - 0x1000 } else { v };
     let mut k = 0;
-    for chunk in bytes.chunks_exact(3) {
+    for chunk in bytes.as_chunks::<3>().0 {
         let (b0, b1, b2) = (
             i32::from(chunk[0]),
             i32::from(chunk[1]),

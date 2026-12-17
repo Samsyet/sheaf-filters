@@ -8,7 +8,9 @@ const FS: f64 = 360.0;
 
 fn signal(bytes: &[u8]) -> Vec<f64> {
     bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| f64::from(i16::from_le_bytes([b[0], b[1]])) / 200.0)
         .collect()
 }

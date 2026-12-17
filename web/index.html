@@ -170,15 +170,30 @@ footer{color:var(--ink2);font-size:14px;border-top:1px solid var(--rule)}
 
   <div class="view" id="v-real">
     <h2>The same sheaf machinery on everyday filtering jobs</h2>
-    <p class="note">Each design is built from standard parts: Butterworth filters of any order, RBJ biquads, and chains of them. Each becomes one state-space sheaf on the line of samples, filtered by extending a section edge by edge. The ECG and keypad recordings are synthetic, so the true answer is known.</p>
+    <p class="note">Each design is built from standard parts: Butterworth filters of any order, RBJ biquads, and chains of them. Each becomes one state-space sheaf on the line of samples, filtered by extending a section edge by edge. The ECG is real (PhysioNet, ODC-By licence); the keypad recordings are synthetic, so the true keys are known.</p>
 
     <section>
-      <h3>ECG: baseline wander, mains hum and muscle noise</h3>
-      <p class="note">High-pass at 0.5 Hz, a notch at the mains frequency and a low-pass at 40 Hz make an 8th-order chain. The whole chain is one sheaf with a 9-dimensional stalk. It runs zero-phase: forward along the line, then along the line with its orientation reversed, so the heartbeats are not delayed.</p>
+      <h3>Real ECG: cleaning and heartbeat detection</h3>
+      <p class="note">Thirty seconds of real recordings from the MIT-BIH Arrhythmia Database, with real noise from the MIT-BIH Noise Stress Test Database added at the level you choose. One sheaf cleans the trace: a high-pass at 0.5 Hz, a 60 Hz notch and a 40 Hz low-pass make an 8th-order chain with a 9-dimensional stalk, run zero-phase. A heartbeat detector whose every filter is a sheaf marks the beats. Rings are the cardiologists' labels and dots the detector's; a dot inside a ring is a hit. Over the whole database (48 recordings, 109,494 beats) this detector finds 99.72% of beats, and 99.91% of its detections are real.</p>
       <div class="row">
-        <button id="hum50" aria-pressed="true">50 Hz mains</button>
-        <button id="hum60" aria-pressed="false">60 Hz mains</button>
-        <button id="ecgnew">New recording</button>
+        <select id="erec" aria-label="Recording">
+          <option value="0">Record 100: normal rhythm</option>
+          <option value="1">Record 119: frequent premature ventricular beats</option>
+        </select>
+        <select id="enoise" aria-label="Added noise">
+          <option value="0">No added noise</option>
+          <option value="1">Real baseline wander</option>
+          <option value="2">Real muscle artefact</option>
+          <option value="3" selected>Real electrode motion</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="esnr">noise level: SNR <b id="esnrv"></b></label>
+        <input id="esnr" type="range" min="-6" max="24" step="1" value="6">
+      </div>
+      <div class="row">
+        <label for="ewin">8-second window from <b id="ewinv"></b></label>
+        <input id="ewin" type="range" min="0" max="22" step="1" value="0">
       </div>
       <div class="stats" id="ecgstats"></div>
       <div class="legend" id="ecglegend"></div>
@@ -225,7 +240,7 @@ footer{color:var(--ink2);font-size:14px;border-top:1px solid var(--rule)}
 </section>
 </main>
 
-<footer class="band">Source: <code>sheaf-filters</code> (Rust). Paper: G. Essl, “Topological IIR Filters Over Simplicial Topologies via Sheaves,” IEEE Signal Processing Letters 27 (2020) 1215–1219.</footer>
+<footer class="band">Source: <code>sheaf-filters</code> (Rust). Paper: G. Essl, “Topological IIR Filters Over Simplicial Topologies via Sheaves,” IEEE Signal Processing Letters 27 (2020) 1215–1219. ECG data: MIT-BIH Arrhythmia and Noise Stress Test databases (Moody &amp; Mark 2001; Moody, Muldrow &amp; Mark 1984), from <a href="https://physionet.org">PhysioNet</a>, under the ODC-By 1.0 licence.</footer>
 <div class="tip" id="tip"></div>
 
 <script>
@@ -585,25 +600,35 @@ function viewIrregular() {
 
 
 /* ---------- real-world filtering ---------- */
-let D = null, ecgSeed = 3, hum = 50;
+let D = null;
 function viewReal() { viewEcg(); viewDtmf(); if (!A.y) runAudio(); }
 function viewEcg() {
-  $('hum50').setAttribute('aria-pressed', hum === 50); $('hum60').setAttribute('aria-pressed', hum === 60);
-  let o; try { o = call('ecg_demo', [], 10, hum, ecgSeed); } catch (e) { return fail(e); }
-  const n = o[0], fs = o[1];
-  const rec = o.subarray(6, 6 + n), out = o.subarray(6 + n, 6 + 2 * n), tru = o.subarray(6 + 2 * n, 6 + 3 * n);
-  const win = v => { const a = []; for (let k = 3 * fs; k < 6 * fs; k++) a.push([k / fs, v[k]]); return a; };
+  const noise = +$('enoise').value;
+  $('esnr').disabled = noise === 0;
+  $('esnrv').textContent = noise === 0 ? '–' : $('esnr').value + ' dB';
+  $('ewinv').textContent = $('ewin').value + ' s';
+  let o; try { o = call('real_ecg', [], +$('erec').value, noise, +$('esnr').value); } catch (e) { return fail(e); }
+  const n = o[0], fs = o[1], nr = o[2], nd = o[3];
+  const noisy = o.subarray(8, 8 + n), clean = o.subarray(8 + n, 8 + 2 * n);
+  const refs = o.subarray(8 + 2 * n, 8 + 2 * n + nr), dets = o.subarray(8 + 2 * n + nr, 8 + 2 * n + nr + nd);
+  const t0 = +$('ewin').value, a = Math.round(t0 * fs), b = Math.min(n, Math.round((t0 + 8) * fs));
+  const win = v => { const r = []; for (let k = a; k < b; k++) r.push([k / fs, v[k]]); return r; };
+  let lo = Infinity, hi = -Infinity;
+  for (let k = a; k < b; k++) { lo = Math.min(lo, noisy[k], clean[k]); hi = Math.max(hi, noisy[k], clean[k]); }
+  const mark = lo - 0.12 * (hi - lo);
+  const at = v => Array.from(v).filter(k => k >= a && k < b).map(k => [k / fs, mark]);
   const series = [
-    { name: 'recorded', pts: win(rec), mark: 'line', c: '--s1' },
-    { name: 'cleaned by the sheaf', pts: win(out), mark: 'line', c: '--s2' },
-    { name: 'clean ECG (ground truth)', pts: win(tru), mark: 'line', c: '--s3' },
+    { name: noise ? 'recording + real noise' : 'recording', pts: win(noisy), mark: 'line', c: '--s1' },
+    { name: 'cleaned by one sheaf', pts: win(clean), mark: 'line', c: '--s2' },
+    { name: "cardiologists' beat labels", pts: at(refs), mark: 'ring', c: '--s3' },
+    { name: 'beats found by the sheaf detector', pts: at(dets), mark: 'dot', c: '--s3' },
   ];
   legend($('ecglegend'), series);
-  chart($('ecg'), { series, xl: 'time (s)', yl: 'mV' });
+  chart($('ecg'), { series, xl: 'time (s)', yl: 'mV', yd: [mark - 0.08 * (hi - lo), hi + 0.05 * (hi - lo)] });
   $('ecgstats').innerHTML = [
-    [fmt(o[2]) + ' mV', 'rms error, recorded'], [fmt(o[3]) + ' mV', 'rms error, cleaned'],
-    [o[5], 'stalk dimension of the chain'], [fmt(o[4]), 'one sheaf vs sections in turn'],
-  ].map(([b, t]) => `<div class="stat"><b>${b}</b><span>${t}</span></div>`).join('');
+    [o[4] + ' / ' + nr, 'labelled beats found'], [o[5], 'missed'], [o[6], 'false detections'],
+    [o[7], 'stalk dimension of the cleaning sheaf'],
+  ].map(([v, t]) => `<div class="stat"><b>${v}</b><span>${t}</span></div>`).join('');
 }
 function viewDtmf() {
   $('snrv').textContent = $('snr').value + ' dB';
@@ -702,9 +727,8 @@ function runAudio() {
   chart($('aspec'), { series, xl: 'frequency (Hz)', yl: 'power (dB)', yd: [top - 70, top + 3] });
   $('asrc').textContent = `${A.name}, ${(A.x.length / A.rate).toFixed(1)} s at ${A.rate / 1000} kHz`;
 }
-$('hum50').addEventListener('click', () => { hum = 50; viewEcg(); });
-$('hum60').addEventListener('click', () => { hum = 60; viewEcg(); });
-$('ecgnew').addEventListener('click', () => { ecgSeed = (ecgSeed * 31 + 7) % 10007; viewEcg(); });
+for (const id of ['erec', 'enoise']) $(id).addEventListener('change', viewEcg);
+for (const id of ['esnr', 'ewin']) $(id).addEventListener('input', viewEcg);
 $('keys').addEventListener('input', viewDtmf);
 $('snr').addEventListener('input', viewDtmf);
 $('dplay').addEventListener('click', () => { if (D) play(Array.from(D.sig), 8000); });

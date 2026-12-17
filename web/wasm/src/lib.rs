@@ -412,3 +412,85 @@ pub extern "C" fn audio_filter(nb: usize, na: usize, n: usize, preset: u32, fs: 
         sheaf_filters::applications::stream_in_blocks(&ss, x, 4096).map_err(|e| e.to_string())
     })())
 }
+
+/// Real ECG: 30 s of MIT-BIH record 100 or 119 (`record` 0 or 1) plus real
+/// NSTDB noise (`noise` 0 none, 1 baseline wander, 2 muscle, 3 electrode
+/// motion) at `snr_db`, cleaned by one sheaf (zero-phase) and searched for
+/// beats by the sheaf detector. Output: `[n, fs, n_refs, n_dets, tp, fn, fp,
+/// stalk_dim, noisy (n), cleaned (n), refs…, dets…]`.
+#[unsafe(no_mangle)]
+pub extern "C" fn real_ecg(record: u32, noise: u32, snr_db: f64) -> i32 {
+    use sheaf_filters::applications::ecg_chain;
+    use sheaf_filters::qrs::{detect_qrs, score, zero_phase};
+    fn signal(b: &[u8]) -> Vec<f64> {
+        b.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| f64::from(i16::from_le_bytes([c[0], c[1]])) / 200.0)
+            .collect()
+    }
+    finish((|| {
+        let (x, beats) = match record {
+            0 => (
+                signal(include_bytes!("../../../data/excerpt/100.i16")),
+                include_str!("../../../data/excerpt/100.beats"),
+            ),
+            _ => (
+                signal(include_bytes!("../../../data/excerpt/119.i16")),
+                include_str!("../../../data/excerpt/119.beats"),
+            ),
+        };
+        let refs: Vec<usize> = beats
+            .lines()
+            .filter_map(|l| l.split_whitespace().next()?.parse().ok())
+            .collect();
+        let fs = 360.0;
+        let noisy: Vec<f64> = if noise == 0 {
+            x.clone()
+        } else {
+            let nz = signal(match noise {
+                1 => include_bytes!("../../../data/excerpt/bw.i16").as_slice(),
+                2 => include_bytes!("../../../data/excerpt/ma.i16").as_slice(),
+                _ => include_bytes!("../../../data/excerpt/em.i16").as_slice(),
+            });
+            // NSTDB convention: S = A²/8 for the median peak-to-peak QRS
+            // amplitude A, N = mean square of the mean-removed noise
+            let h = 18;
+            let mut amps: Vec<f64> = refs
+                .iter()
+                .filter(|&&b| b >= h && b + h < x.len())
+                .map(|&b| {
+                    let w = &x[b - h..b + h];
+                    w.iter().copied().fold(f64::MIN, f64::max)
+                        - w.iter().copied().fold(f64::MAX, f64::min)
+                })
+                .collect();
+            amps.sort_by(f64::total_cmp);
+            let a = amps.get(amps.len() / 2).copied().unwrap_or(1.0);
+            let m = nz.iter().sum::<f64>() / nz.len() as f64;
+            let p = nz.iter().map(|v| (v - m).powi(2)).sum::<f64>() / nz.len() as f64;
+            let k = (a * a / 8.0 / (p * 10f64.powf(snr_db / 10.0))).sqrt();
+            x.iter().zip(&nz).map(|(s, n)| s + k * (n - m)).collect()
+        };
+        let chain = ecg_chain(fs, 60.0).map_err(|e| e.to_string())?;
+        let ss = StateSpace::cascade(&chain).map_err(|e| e.to_string())?;
+        let cleaned = zero_phase(&ss, &noisy).map_err(|e| e.to_string())?;
+        let dets = detect_qrs(&noisy, fs).map_err(|e| e.to_string())?.beats;
+        let s = score(&refs, &dets, 54);
+        let mut o = vec![
+            noisy.len() as f64,
+            fs,
+            refs.len() as f64,
+            dets.len() as f64,
+            s.tp as f64,
+            s.fn_ as f64,
+            s.fp as f64,
+            (ss.order() + 1) as f64,
+        ];
+        o.extend(&noisy);
+        o.extend(&cleaned);
+        o.extend(refs.iter().map(|&r| r as f64));
+        o.extend(dets.iter().map(|&r| r as f64));
+        Ok(o)
+    })())
+}

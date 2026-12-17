@@ -26,6 +26,8 @@ jobs:
           components: clippy, rustfmt
           targets: thumbv7m-none-eabi
       - run: sudo apt-get update && sudo apt-get install -y qemu-system-arm
-      - run: cargo fmt --check --manifest-path embedded/firmware/Cargo.toml
-      - run: cargo clippy --release --manifest-path embedded/firmware/Cargo.toml -- -D warnings
+      - run: cargo fmt --check
+        working-directory: embedded/firmware
+      - run: cargo clippy --release -- -D warnings
+        working-directory: embedded/firmware
       - run: embedded/check.sh

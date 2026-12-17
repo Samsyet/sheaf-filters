@@ -29,7 +29,7 @@ fn main() -> ! {
     for (name, data) in [("100", RECORD_100), ("119", RECORD_119)] {
         let mut det = Detector::new();
         let mut count = 0u32;
-        for b in data.chunks_exact(2) {
+        for b in data.as_chunks::<2>().0 {
             det.push(i16::from_le_bytes([b[0], b[1]]), |r| {
                 count += 1;
                 hprintln!("record {} beat at sample {}", name, r);
