@@ -19,6 +19,10 @@
 
 use crate::{Complex, Error, Result, null_space, numerical_rank};
 use nalgebra::{DMatrix, DVector};
+use std::sync::Arc;
+
+/// One edge's `(tail, head)` restriction maps, shared between edges.
+type SharedMaps = (Arc<DMatrix<f64>>, Arc<DMatrix<f64>>);
 
 /// A cellular sheaf on a [`Complex`].
 #[derive(Debug, Clone)]
@@ -26,8 +30,11 @@ pub struct CellularSheaf {
     complex: Complex,
     vertex_dims: Vec<usize>,
     edge_dims: Vec<usize>,
-    tail_maps: Vec<DMatrix<f64>>,
-    head_maps: Vec<DMatrix<f64>>,
+    // Shared: a time-invariant filter on a million-sample line stores its
+    // maps once, and code that walks the edges can tell in O(1) that two
+    // edges carry the same maps (`Arc::ptr_eq`).
+    tail_maps: Vec<Arc<DMatrix<f64>>>,
+    head_maps: Vec<Arc<DMatrix<f64>>>,
 }
 
 impl CellularSheaf {
@@ -37,6 +44,39 @@ impl CellularSheaf {
         complex: Complex,
         vertex_dims: Vec<usize>,
         restrictions: Vec<(DMatrix<f64>, DMatrix<f64>)>,
+    ) -> Result<Self> {
+        // Consecutive edges with equal maps share one copy.
+        let mut shared: Vec<SharedMaps> = Vec::with_capacity(restrictions.len());
+        for (tm, hm) in restrictions {
+            let t = match shared.last() {
+                Some((pt, _)) if **pt == tm => Arc::clone(pt),
+                _ => Arc::new(tm),
+            };
+            let h = match shared.last() {
+                Some((_, ph)) if **ph == hm => Arc::clone(ph),
+                _ => Arc::new(hm),
+            };
+            shared.push((t, h));
+        }
+        Self::from_shared(complex, vertex_dims, shared)
+    }
+
+    /// The same restriction maps on every edge, stored once.
+    pub fn uniform(
+        complex: Complex,
+        vertex_dims: Vec<usize>,
+        tail: DMatrix<f64>,
+        head: DMatrix<f64>,
+    ) -> Result<Self> {
+        let (t, h) = (Arc::new(tail), Arc::new(head));
+        let shared = vec![(t, h); complex.n_edges()];
+        Self::from_shared(complex, vertex_dims, shared)
+    }
+
+    fn from_shared(
+        complex: Complex,
+        vertex_dims: Vec<usize>,
+        restrictions: Vec<SharedMaps>,
     ) -> Result<Self> {
         if vertex_dims.len() != complex.n_vertices() {
             return Err(Error::Invalid("one stalk dimension per vertex".into()));
@@ -77,10 +117,9 @@ impl CellularSheaf {
     /// The constant sheaf `ℝ^d` (identity restrictions). Its cohomology is the
     /// ordinary cohomology of the complex, `d` copies of it.
     pub fn constant(complex: Complex, d: usize) -> Self {
-        let id = DMatrix::identity(d, d);
-        let maps = vec![(id.clone(), id); complex.n_edges()];
+        let id = DMatrix::<f64>::identity(d, d);
         let dims = vec![d; complex.n_vertices()];
-        Self::new(complex, dims, maps).expect("constant sheaf is well formed")
+        Self::uniform(complex, dims, id.clone(), id).expect("constant sheaf is well formed")
     }
 
     /// The underlying complex.
@@ -106,6 +145,13 @@ impl CellularSheaf {
     /// Restriction from the head vertex of `edge` into the edge stalk.
     pub fn head_map(&self, edge: usize) -> &DMatrix<f64> {
         &self.head_maps[edge]
+    }
+
+    /// Whether two edges carry the very same stored restriction maps
+    /// (an O(1) test; equal maps on adjacent edges are always shared).
+    pub fn same_maps(&self, e1: usize, e2: usize) -> bool {
+        Arc::ptr_eq(&self.tail_maps[e1], &self.tail_maps[e2])
+            && Arc::ptr_eq(&self.head_maps[e1], &self.head_maps[e2])
     }
 
     /// Offset of each vertex stalk inside the stacked cochain vector `C⁰`.
@@ -136,9 +182,9 @@ impl CellularSheaf {
         for (e, &(t, h)) in self.complex.edges().iter().enumerate() {
             let k = self.edge_dims[e];
             let mut tv = d.view_mut((eo[e], vo[t]), (k, self.vertex_dims[t]));
-            tv -= &self.tail_maps[e];
+            tv -= &*self.tail_maps[e];
             let mut hv = d.view_mut((eo[e], vo[h]), (k, self.vertex_dims[h]));
-            hv += &self.head_maps[e];
+            hv += &*self.head_maps[e];
         }
         d
     }

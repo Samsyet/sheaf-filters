@@ -13,10 +13,8 @@
 
 use crate::linalg::Svd;
 use crate::{CellularSheaf, Complex, Error, Lti, Result, StateSpace};
-use nalgebra::{DMatrix, DVector, Dyn, linalg::LU};
-
-/// The last stalk system `[F_{h◁e}; i]` and its LU factorisation.
-type StalkSolver = Option<(DMatrix<f64>, LU<f64, Dyn, Dyn>)>;
+use nalgebra::{DMatrix, DVector};
+use std::sync::Arc;
 
 /// Which output map `o` to use in Essl's IIR construction.
 ///
@@ -41,8 +39,72 @@ pub enum PaperOutputMap {
 #[derive(Debug, Clone)]
 pub struct TopologicalFilter {
     sheaf: CellularSheaf,
-    input_maps: Vec<DVector<f64>>,
-    output_maps: Vec<DVector<f64>>,
+    // Shared like the sheaf's restriction maps: equal maps on consecutive
+    // vertices are stored once.
+    input_maps: Vec<Arc<DVector<f64>>>,
+    output_maps: Vec<Arc<DVector<f64>>>,
+}
+
+/// Shares equal consecutive entries.
+fn share(maps: Vec<DVector<f64>>) -> Vec<Arc<DVector<f64>>> {
+    let mut out: Vec<Arc<DVector<f64>>> = Vec::with_capacity(maps.len());
+    for m in maps {
+        let a = match out.last() {
+            Some(p) if **p == m => Arc::clone(p),
+            _ => Arc::new(m),
+        };
+        out.push(a);
+    }
+    out
+}
+
+/// How one edge extends a section: `c_head = P c_tail + g u_head`, with
+/// `[P | g] = [F_{h◁e}; i]⁻¹ [F_{t◁e} 0; 0 1]`. Computed once per distinct
+/// set of maps from the restriction maps themselves; `P` is kept sparse
+/// (row-wise) because state-space and cascade realizations are mostly zeros.
+struct EdgeStep {
+    rows: Vec<Vec<(usize, f64)>>,
+    g: Vec<f64>,
+}
+
+impl EdgeStep {
+    fn new(
+        head: &DMatrix<f64>,
+        input: &DVector<f64>,
+        tail: Option<&DMatrix<f64>>,
+        v: usize,
+    ) -> Result<Self> {
+        let d = input.len();
+        if head.nrows() + 1 != d || head.ncols() != d {
+            return Err(Error::Invalid(format!(
+                "vertex {v}: stalk cannot be determined edge-wise"
+            )));
+        }
+        let mut m = DMatrix::zeros(d, d);
+        m.view_mut((0, 0), (d - 1, d)).copy_from(head);
+        m.set_row(d - 1, &input.transpose());
+        let lu = m.lu();
+        let inv = lu
+            .try_inverse()
+            .filter(|k| k.iter().all(|x| x.is_finite()))
+            .ok_or_else(|| Error::Singular(format!("vertex {v}: stalk not determined")))?;
+        let g = inv.column(d - 1).iter().copied().collect();
+        let rows = match tail {
+            Some(t) => {
+                let p = inv.columns(0, d - 1) * t;
+                (0..p.nrows())
+                    .map(|r| {
+                        (0..p.ncols())
+                            .filter(|&j| p[(r, j)] != 0.0)
+                            .map(|j| (j, p[(r, j)]))
+                            .collect()
+                    })
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        Ok(Self { rows, g })
+    }
 }
 
 /// Result of solving for a global section under constraints.
@@ -81,8 +143,8 @@ impl TopologicalFilter {
         }
         Ok(Self {
             sheaf,
-            input_maps,
-            output_maps,
+            input_maps: share(input_maps),
+            output_maps: share(output_maps),
         })
     }
 
@@ -153,8 +215,40 @@ impl TopologicalFilter {
     /// tail restricts by `[A | B]` and the head by `[I | 0]`, so consistency
     /// is exactly `x_head = A x_tail + B u_tail`. `i = (0, 1)`, `o = (C, D)`.
     pub fn from_state_space(complex: Complex, ss: &StateSpace) -> Result<Self> {
-        let edges = vec![(ss.a.clone(), ss.b.clone()); complex.n_edges()];
-        Self::from_state_space_edges(complex, &edges, &ss.c, ss.d)
+        let n = ss.order();
+        let mut tail = DMatrix::zeros(n, n + 1);
+        tail.view_mut((0, 0), (n, n)).copy_from(&ss.a);
+        tail.set_column(n, &ss.b);
+        let head = DMatrix::from_fn(n, n + 1, |r, col| if col == r { 1.0 } else { 0.0 });
+        let nv = complex.n_vertices();
+        let sheaf = CellularSheaf::uniform(complex, vec![n + 1; nv], tail, head)?;
+        let mut o = DVector::zeros(n + 1);
+        o.rows_mut(0, n).copy_from(&ss.c);
+        o[n] = ss.d;
+        Self::uniform_maps(sheaf, unit(n + 1, n), o)
+    }
+
+    /// Like [`new`](Self::new) with the same input and output map at every
+    /// vertex, stored once.
+    pub fn uniform_maps(
+        sheaf: CellularSheaf,
+        input: DVector<f64>,
+        output: DVector<f64>,
+    ) -> Result<Self> {
+        let nv = sheaf.complex().n_vertices();
+        if sheaf
+            .vertex_dims()
+            .iter()
+            .any(|&d| d != input.len() || d != output.len())
+        {
+            return Err(Error::Invalid("map size mismatch".into()));
+        }
+        let (i, o) = (Arc::new(input), Arc::new(output));
+        Ok(Self {
+            sheaf,
+            input_maps: vec![i; nv],
+            output_maps: vec![o; nv],
+        })
     }
 
     /// The state-space sheaf with a different `(A_e, B_e)` on every edge,
@@ -197,9 +291,8 @@ impl TopologicalFilter {
         o: DVector<f64>,
     ) -> Result<Self> {
         let complex = Complex::line(len);
-        let maps = vec![(tail, head); complex.n_edges()];
-        let sheaf = CellularSheaf::new(complex, vec![dim; len], maps)?;
-        Self::new(sheaf, vec![i; len], vec![o; len])
+        let sheaf = CellularSheaf::uniform(complex, vec![dim; len], tail, head)?;
+        Self::uniform_maps(sheaf, i, o)
     }
 
     /// The state sheaf.
@@ -227,7 +320,7 @@ impl TopologicalFilter {
         self.read(c, &self.output_maps)
     }
 
-    fn read(&self, c: &DVector<f64>, maps: &[DVector<f64>]) -> Vec<f64> {
+    fn read(&self, c: &DVector<f64>, maps: &[Arc<DVector<f64>>]) -> Vec<f64> {
         self.sheaf
             .split(c)
             .iter()
@@ -262,52 +355,77 @@ impl TopologicalFilter {
                 "run_on_line needs a line complex 0→1→…".into(),
             ));
         }
-        // The system [F_{h◁e}; i] is the same on every edge of a
-        // time-invariant filter, so its LU factorisation is cached and only
-        // recomputed when the maps change (e.g. irregular sampling).
-        let mut cache: StalkSolver = None;
-        let mut stalks = Vec::with_capacity(t_len);
-        stalks.push(self.extend(&mut cache, self.sheaf.head_map(0), initial, 0, u[0])?);
-        for e in 0..t_len - 1 {
-            let z = self.sheaf.tail_map(e) * &stalks[e];
-            stalks.push(self.extend(&mut cache, self.sheaf.head_map(e), &z, e + 1, u[e + 1])?);
-        }
-        let c = self.sheaf.stack(&stalks)?;
-        let y = self.outputs(&c);
-        Ok((c, y))
-    }
-
-    fn extend(
-        &self,
-        cache: &mut StalkSolver,
-        head: &DMatrix<f64>,
-        z: &DVector<f64>,
-        v: usize,
-        u: f64,
-    ) -> Result<DVector<f64>> {
-        let d = self.sheaf.vertex_dims()[v];
-        if head.nrows() + 1 != d || z.len() != head.nrows() {
-            return Err(Error::Invalid(format!(
-                "vertex {v}: stalk cannot be determined edge-wise"
-            )));
-        }
-        let mut m = DMatrix::zeros(d, d);
-        m.view_mut((0, 0), (d - 1, d)).copy_from(head);
-        m.set_row(d - 1, &self.input_maps[v].transpose());
-        if cache.as_ref().is_none_or(|(cm, _)| *cm != m) {
-            let lu = m.clone().lu();
-            if !lu.is_invertible() {
-                return Err(Error::Singular(format!("vertex {v}: stalk not determined")));
+        // Each edge's extension operator [P | g] is computed once from the
+        // restriction maps and reused while the maps stay the same (always,
+        // for a time-invariant filter; per edge for irregular sampling).
+        // The section is written straight into one flat buffer.
+        let offs = self.sheaf.vertex_offsets();
+        let mut c = DVector::zeros(self.sheaf.dim_c0());
+        let mut y = Vec::with_capacity(t_len);
+        {
+            // c₀ = [F_{h◁e₀}; i]⁻¹ [initial; u₀]
+            let d = self.input_maps[0].len();
+            let head = self.sheaf.head_map(0);
+            if head.nrows() + 1 != d || initial.len() != head.nrows() {
+                return Err(Error::Invalid(
+                    "vertex 0: initial value does not match the stalks".into(),
+                ));
             }
-            *cache = Some((m, lu));
+            let mut m = DMatrix::zeros(d, d);
+            m.view_mut((0, 0), (d - 1, d)).copy_from(head);
+            m.set_row(d - 1, &self.input_maps[0].transpose());
+            let mut rhs = DVector::zeros(d);
+            rhs.rows_mut(0, d - 1).copy_from(initial);
+            rhs[d - 1] = u[0];
+            let c0 = m
+                .lu()
+                .solve(&rhs)
+                .ok_or_else(|| Error::Singular("vertex 0: stalk not determined".into()))?;
+            c.rows_mut(0, d).copy_from(&c0);
         }
-        let mut rhs = DVector::zeros(d);
-        rhs.rows_mut(0, d - 1).copy_from(z);
-        rhs[d - 1] = u;
-        cache
-            .as_ref()
-            .and_then(|(_, lu)| lu.solve(&rhs))
-            .ok_or_else(|| Error::Singular(format!("vertex {v}: stalk not determined")))
+        let data = c.as_mut_slice();
+        let o0 = &self.output_maps[0];
+        y.push((0..o0.len()).map(|j| o0[j] * data[j]).sum());
+        let mut step: Option<EdgeStep> = None;
+        let sparse = |o: &DVector<f64>| -> Vec<(usize, f64)> {
+            o.iter()
+                .copied()
+                .enumerate()
+                .filter(|&(_, x)| x != 0.0)
+                .collect()
+        };
+        let mut out = sparse(&self.output_maps[1.min(t_len - 1)]);
+        for e in 0..t_len - 1 {
+            let (v, w) = (e, e + 1);
+            let reuse = e > 0
+                && step.is_some()
+                && self.sheaf.same_maps(e - 1, e)
+                && Arc::ptr_eq(&self.input_maps[v], &self.input_maps[w]);
+            if !reuse {
+                step = Some(EdgeStep::new(
+                    self.sheaf.head_map(e),
+                    &self.input_maps[w],
+                    Some(self.sheaf.tail_map(e)),
+                    w,
+                )?);
+            }
+            let st = step.as_ref().expect("set above");
+            let (before, after) = data.split_at_mut(offs[w]);
+            let prev = &before[offs[v]..];
+            let next = &mut after[..st.g.len()];
+            for (r, row) in st.rows.iter().enumerate() {
+                let mut acc = st.g[r] * u[w];
+                for &(j, p) in row {
+                    acc += p * prev[j];
+                }
+                next[r] = acc;
+            }
+            if !Arc::ptr_eq(&self.output_maps[w], &self.output_maps[w.max(2) - 1]) {
+                out = sparse(&self.output_maps[w]);
+            }
+            y.push(out.iter().map(|&(j, o)| o * next[j]).sum());
+        }
+        Ok((c, y))
     }
 
     /// Zero-phase filtering: extend a section along the line, then along the
