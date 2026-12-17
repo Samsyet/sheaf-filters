@@ -1,0 +1,15 @@
+[package]
+name = "sheaf-q31"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Sheaf filters in 32-bit fixed point for microcontrollers (no_std, no heap): a streaming heartbeat detector whose filters are sheaf extension operators"
+publish = false
+
+[dependencies]
+
+[build-dependencies]
+sheaf-filters = { path = "../..", default-features = false }
+
+[dev-dependencies]
+sheaf-filters = { path = "../..", default-features = false }

@@ -1,5 +1,6 @@
 [workspace]
-members = [".", "web/wasm"]
+members = [".", "web/wasm", "embedded/sheaf-q31"]
+exclude = ["embedded/firmware"]
 
 [package]
 name = "sheaf-filters"

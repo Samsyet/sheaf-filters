@@ -1,0 +1,26 @@
+[package]
+name = "sheaf-firmware"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Runs the fixed-point sheaf heartbeat detector on real ECG on an (emulated) Cortex-M3"
+publish = false
+
+# Built for thumbv7m-none-eabi, so it is a workspace of its own.
+[workspace]
+
+[dependencies]
+sheaf-q31 = { path = "../sheaf-q31" }
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+panic-halt = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+
+[profile.dev]
+opt-level = "s"

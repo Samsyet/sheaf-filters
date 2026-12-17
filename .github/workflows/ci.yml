@@ -10,7 +10,22 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
       - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test --release
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --release
       - run: cargo run --release --example verify
       - run: cargo build --release -p sheaf-wasm --target wasm32-unknown-unknown
+
+  firmware:
+    # the fixed-point detector on an emulated Cortex-M3, checked bit for bit
+    # against the host build of the same code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: thumbv7m-none-eabi
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-arm
+      - run: cargo fmt --check --manifest-path embedded/firmware/Cargo.toml
+      - run: cargo clippy --release --manifest-path embedded/firmware/Cargo.toml -- -D warnings
+      - run: embedded/check.sh

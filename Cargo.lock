@@ -551,6 +551,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheaf-q31"
+version = "0.1.0"
+dependencies = [
+ "sheaf-filters",
+]
+
+[[package]]
 name = "sheaf-wasm"
 version = "0.1.0"
 dependencies = [

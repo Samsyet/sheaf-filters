@@ -510,6 +510,33 @@ impl TopologicalFilter {
         Ok((c, y))
     }
 
+    /// The **extension operator** of edge `e`: the matrix `P` and vector `g`
+    /// with `c_head = P c_tail + g u_head` for every section, computed from
+    /// the restriction maps as `[P | g] = [F_{h◁e}; i]⁻¹ [F_{t◁e} 0; 0 1]`.
+    /// This is all a device needs to stream the filter: one sparse
+    /// matrix-vector product per sample (see `embedded/`).
+    pub fn edge_operator(&self, e: usize) -> Result<(DMatrix<f64>, DVector<f64>)> {
+        if e >= self.sheaf.complex().n_edges() {
+            return Err(Error::Invalid(format!("no edge {e}")));
+        }
+        let (_, w) = self.sheaf.complex().edges()[e];
+        let st = EdgeStep::new(
+            self.sheaf.head_map(e),
+            &self.input_maps[w],
+            Some(self.sheaf.tail_map(e)),
+            w,
+        )?;
+        let d = st.g.len();
+        let dv = self.input_maps[self.sheaf.complex().edges()[e].0].len();
+        let mut p = DMatrix::zeros(d, dv);
+        for (r, row) in st.rows.iter().enumerate() {
+            for &(j, v) in row {
+                p[(r, j)] = v;
+            }
+        }
+        Ok((p, DVector::from_vec(st.g)))
+    }
+
     /// Zero-phase filtering: extend a section along the line, then along the
     /// same line with its **orientation reversed**, and reverse back
     /// (the sheaf version of `filtfilt`). The magnitude response is squared

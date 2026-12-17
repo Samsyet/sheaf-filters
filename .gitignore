@@ -1,5 +1,6 @@
-/target
-*.png
-!figures/*.png
 /data/mitdb/
 /data/nstdb/
+!figures/*.png
+*.png
+/target
+target/
