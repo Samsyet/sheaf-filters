@@ -8,6 +8,8 @@ version = "0.1.0"
 edition = "2024"
 description = "Linear digital filters as cellular sheaves: Essl's topological IIR filters, verified, corrected and extended"
 license = "MIT"
+repository = "https://github.com/Samsyet/sheaf-filters"
+readme = "README.md"
 keywords = ["dsp", "sheaf", "topology", "iir", "signal-processing"]
 categories = ["mathematics", "science"]
 

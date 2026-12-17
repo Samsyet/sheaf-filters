@@ -5,10 +5,13 @@
 **Digital filters as cellular sheaves, in Rust.** This crate implements G. Essl's
 *Topological IIR Filters Over Simplicial Topologies via Sheaves* (IEEE Signal
 Processing Letters 27, 2020), checks it against classical DSP, corrects two of
-its output maps, and extends it to irregular sampling, loops, fault detection
-and everyday filtering jobs.
+its output maps, and extends it to irregular sampling, loops, fault detection,
+trees and sensor networks, real clinical ECG, and an integer-only
+microcontroller build.
 
-![Impulse response with the paper's printed output map vs the corrected one](figures/paper_erratum.svg)
+![Dragging a pole in the interactive demo: the stalks, the section and the impulse response update live](figures/demo.gif)
+
+<!-- Live demo: https://samsyet.github.io/sheaf-filters/ (enable after the repository is public; see .github/workflows/pages.yml) -->
 
 **At a glance**
 
@@ -19,20 +22,36 @@ and everyday filtering jobs.
 - **An erratum to the paper**: two printed output maps compute a different
   filter once there is feedback. Corrected and proved by property tests.
 - Verified against the difference equation on 2,000 random filters (worst
-  error 2.3e-13), plus 37 unit and property tests in CI.
-- Four extensions the paper only gestures at: irregular sampling, periodic
-  steady state and resonance on loops, corrupted-sample detection, and real
-  jobs (ECG clean-up, phone keypad decoding, audio).
+  error 2.3e-13), plus 53 unit, property and real-data tests in CI.
+- **Real data**: a heartbeat detector built from sheaf filters scores
+  sensitivity 99.72% and positive predictivity 99.91% on all 48 records
+  (109,494 beats) of the MIT-BIH Arrhythmia Database, and keeps working under
+  real electrode-motion noise down to 6 dB.
+- **Trees and sensor networks**: filtering on a branching history, and
+  multi-sensor tracking as a sheaf on sensors × time. Its least-squares
+  section equals the Kalman (Rauch–Tung–Striebel) smoother to 1e-11; the
+  sheaf decides observability and finds a biased sensor.
+- **On a microcontroller**: the same detector in 32-bit fixed point,
+  `no_std`, no heap, no floats, running on an emulated Cortex-M3 in CI and
+  matching the host bit for bit. Over the whole database it scores 99.73% /
+  99.88%, as well as the floating-point version.
+- More extensions the paper only gestures at: irregular sampling, periodic
+  steady state and resonance on loops, corrupted-sample detection, everyday
+  jobs (phone keypad decoding, audio).
 - An interactive WebAssembly demo with no JavaScript dependencies.
 
 **Interactive demo:** `web/` is a single page that runs this library compiled
 to WebAssembly. You drag poles and zeros and watch the sections, the loop
 analysis, fault finding, irregular sampling and real-world filtering update live.
-Run it with `web/build.sh && cd web && python3 -m http.server`, then open
-<http://localhost:8000>.
+Its real-ECG panel runs the detector on MIT-BIH recordings with real noise at
+a level you choose. Run it with `web/build.sh && cd web && python3 -m
+http.server`, then open <http://localhost:8000>.
 
 **Contents:** [the idea](#the-idea-without-the-jargon) ·
 [the maths](#the-maths) · [results](#what-this-repository-shows) ·
+[real ECG](#7-real-data-the-mit-bih-arrhythmia-database) ·
+[networks](#8-trees-and-sensor-networks) ·
+[microcontroller](#9-on-a-microcontroller-fixed-point-no_std-cortex-m3) ·
 [engineering](#engineering) · [layout](#layout) · [running](#running)
 
 ## The idea, without the jargon
@@ -161,10 +180,27 @@ stalk must satisfy the edge condition and the input map:
 ```
 
 That is one small square solve per sample, which is ordinary filtering in
-$`O(T)`$. The library factorises the left-hand matrix once and reuses it while
-the maps stay the same; for irregular sampling the maps change per edge. The
+$`O(T)`$. Solving it once and for all gives the edge's **extension operator**
+
+```math
+c_{n+1}=P\,c_n+g\,u_{n+1},\qquad
+\begin{bmatrix}P & g\end{bmatrix}=
+\begin{bmatrix}\mathcal{F}_{h\trianglelefteq e}\\ i\end{bmatrix}^{-1}
+\begin{bmatrix}\mathcal{F}_{t\trianglelefteq e} & 0\\ 0 & 1\end{bmatrix},
+```
+
+which the library computes once per distinct set of restriction maps and
+stores sparse. Edges with the same maps share them, so a test for "same maps"
+is a pointer comparison. For irregular sampling the maps change per edge. The
 alternative is to solve $`\delta c=0`$ with all inputs pinned on the whole
 complex at once. Both methods are implemented and agree to rounding error.
+
+**Trees.** Nothing above needs the complex to be a line: on a tree, extend
+outwards from a root, edge by edge in breadth-first order. A tree has no
+cycles, so the head maps being onto again gives $`H^1=0`$ and
+$`\dim H^0=V+N`$: one free input per vertex plus the root's state. A
+branching history (one past, several possible futures, each with its own
+inputs) is a single global section (`run_on_tree`).
 
 ### Operations on filters are operations on sheaves
 
@@ -248,6 +284,66 @@ errors, so the fit follows the clean samples and the glitches stand out in the
 residual. It is solved by iteratively reweighted least squares. Finally the
 flagged samples are dropped and the rest refitted by least squares, which
 removes the $`\ell^1`$ shrinkage and gives each fault's size accurately.
+
+### Sensor networks: a sheaf on sensors × time
+
+Several sensors watch one moving object with state
+$`x_{n+1}=Ax_n+w_n`$, and sensor $`s`$ reads $`y_{s,n}=c_sx_n+v_{s,n}`$.
+
+**The centralised sheaf** lives on the time line with stalks
+$`x_n\in\mathbb{R}^N`$, tail map $`A`$ and head map $`I`$, so the coboundary on
+edge $`n\to n+1`$ is the process noise $`x_{n+1}-Ax_n`$. Weighting edges by
+$`Q^{-1}`$ and adding each reading as a weighted pin, the best-fitting
+0-cochain minimises
+
+```math
+\|x_0-\mu_0\|^2_{P_0^{-1}}
++\sum_n\|x_{n+1}-Ax_n\|^2_{Q^{-1}}
++\sum_{s,n}\frac{(y_{s,n}-c_sx_n)^2}{\sigma_s^2},
+```
+
+a weighted sheaf Laplacian plus pins. That is exactly the Kalman smoother's
+objective, so the least-squares section **is** the Rauch–Tung–Striebel
+smoothed track (checked to 1e-11 against an independent RTS implementation).
+
+**Observability is a sheaf question.** A state direction the sensors cannot
+see is a global section of the noise-free sheaf that every measurement map
+sends to zero. Counting those sections gives the same answer as the classical
+rank test of the observability matrix, for every subset of sensors tried.
+
+**The distributed sheaf** gives every sensor its own copy of the track: the
+complex is the product of the time line with the sensors' communication graph.
+Time edges carry $`A`$ (weight $`Q^{-1}/G`$ for $`G`$ sensors), and a link
+between two sensors at the same time carries identity maps with weight
+$`\lambda`$. Every square commutes ($`AI=IA`$), so this is a *local system*
+with trivial monodromy, isomorphic to the constant sheaf $`\mathbb{R}^N`$, and
+
+```math
+H^k \;\cong\; \mathbb{R}^N\otimes H^k(\text{graph}),\qquad
+\dim H^0=N,\quad \dim H^1=N\beta_1 .
+```
+
+$`H^1`$ measures how far local tracks can disagree around the cycles of the
+network. As $`\lambda\to\infty`$ the copies are forced to agree and the
+distributed section converges to the centralised one.
+
+**Solving.** The normal equations are sparse and block tridiagonal along each
+copy's time line. They are solved by conjugate gradients preconditioned with
+an exact block-tridiagonal (Thomas) solve per copy. For the centralised
+problem that preconditioner is the exact inverse, and **selected inversion**
+of the same factorisation gives every posterior covariance $`P_n`$ without
+forming the inverse.
+
+**Finding a faulty sensor.** For each sensor, re-estimate the track without
+it and predict its readings. The standardised miss
+
+```math
+z_{s,n}=\frac{y_{s,n}-c_s\hat x_n^{(-s)}}{\sqrt{c_sP_n^{(-s)}c_s^{\mathsf T}+\sigma_s^2}}
+```
+
+is about one in size for a healthy sensor. A sensor is flagged when it has the
+largest score above 4.5 in at least 3 of 5 consecutive steps; it is removed
+and the test repeated on the rest, so one bad sensor cannot hide another.
 
 ## What this repository shows
 
@@ -361,7 +457,8 @@ Standard designs (Butterworth filters of any order, RBJ biquads, chains of
 them) become state-space sheaves too. A chain is **one** sheaf: series
 connection is a direct sum of the state stalks over the same line, glued by a
 coupling block. The jobs below run through the same section-extension code as
-everything else. The signals are synthetic, so the true answer is known.
+everything else. The signals in this example are synthetic, so the true
+answer is known; section 7 runs the same chain on real recordings.
 
 ![ECG cleaned by one sheaf](figures/ecg.svg)
 
@@ -391,6 +488,118 @@ Keypad tones, 8 band-pass sheaves:
   high-pass, or your own z-plane design, on a built-in clip or your own file,
   with playback.
 
+### 7. Real data: the MIT-BIH Arrhythmia Database
+
+The standard benchmark for heartbeat detection: 48 half-hour two-lead
+recordings at 360 Hz, every beat labelled by cardiologists (109,494 beats).
+`src/wfdb.rs` reads PhysioNet's binary formats directly (12-bit packed
+signals, annotation streams); `data/fetch.sh` downloads the databases.
+
+The detector follows Pan and Tompkins (1985), with every filter a sheaf: a
+5–15 Hz band-pass (two Butterworth sections in one sheaf, run zero-phase), a
+five-point derivative sheaf, squaring, and a 150 ms moving-average sheaf,
+then adaptive signal and noise thresholds, search-back for missed beats and
+T-wave rejection. It is scored as the ANSI/AAMI EC57 standard prescribes: a
+detection within 150 ms of a labelled beat is a hit, and ventricular flutter
+episodes are not scored.
+
+```
+$ data/fetch.sh && cargo run --release --example mitdb
+record   beats      TP    FN    FP   Se (%)  +P (%)
+100       2273    2273     0     0   100.00  100.00
+101       1865    1864     1     4    99.95   99.79
+...
+203       2980    2915    65    16    97.82   99.45
+...
+total   109494  109185   309    97    99.72   99.91
+
+48 records, 24.1 hours of ECG processed in 11.5 s
+```
+
+Sensitivity 99.72% and positive predictivity 99.91% are in line with
+published results for this algorithm on this database (Pan and Tompkins
+reported 99.3% of beats detected). Record 203, with multiform ventricular
+beats and heavy noise, is the hardest, as it is for other detectors.
+
+**Under real noise.** The MIT-BIH Noise Stress Test Database supplies
+recorded electrode-motion, muscle and baseline-wander noise. Added at a
+chosen signal-to-noise ratio (by the database's own definition):
+
+```
+$ cargo run --release --features plot --example noise_stress
+record   SNR (dB)   beats     FN     FP   Se (%)  +P (%)
+118            12    2278      0      0   100.00  100.00
+118             6    2278      2     52    99.91   97.77
+118             0    2278     44    646    98.07   77.57
+119            12    1987      0      1   100.00   99.95
+119             6    1987      0     78   100.00   96.22
+119             0    1987     27    917    98.64   68.13
+```
+
+![Real ECG with real noise at 6 dB, cleaned by one sheaf, with detected and labelled beats](figures/real_ecg.svg)
+
+Thirty-second excerpts (records 100 and 119 and the three noises) are
+committed in `data/excerpt/` so the tests and the web demo need no download.
+The data are © PhysioNet, ODC-By 1.0; see `data/README.md`.
+
+### 8. Trees and sensor networks
+
+A tracking problem with five sensors on a ring: three position sensors along
+different directions, one Doppler speed sensor, one more position sensor.
+From step 180 the diagonal sensor reads 3 m too high.
+
+```
+$ cargo run --release --features plot --example network
+Observability: unobservable directions of the state (0 = can track)
+sensors                             sections  classical
+east position                              2          2
+east speed (Doppler)                       3          3
+east position + north position             0          0
+
+Cohomology of the network sheaf over 6 time steps: dim H⁰ = 4, dim H¹ = 104 (= N·β₁ = 4·26)
+
+Against the Kalman/Rauch–Tung–Striebel smoother (300 steps, no fault):
+  centralised sheaf section (one copy, one line)   max difference 1.0e-11
+  distributed: each sensor's own copy, links of weight λ
+    λ =      1: max difference 4.9e-1, 45 conjugate-gradient iterations
+    λ =    100: max difference 4.1e-2, 378 conjugate-gradient iterations
+    λ =   1000: max difference 4.6e-3, 1073 conjugate-gradient iterations
+
+Fault: sensor 'diagonal position' reads 3 m too high from step 180
+  declared faulty: 'diagonal position' from step 181 (95 readings flagged)
+  position error after the fault: trusting every sensor 1.410 m, after removing the flagged one 0.127 m
+```
+
+![Track, leave-one-out scores per sensor, and the effect of removing the faulty sensor](figures/network.svg)
+
+The fault is found one step after it starts and attributed to the right
+sensor; this holds over 10 of 10 random seeds. Removing it brings the error
+back from 1.4 m to 0.13 m.
+
+### 9. On a microcontroller: fixed point, `no_std`, Cortex-M3
+
+`embedded/sheaf-q31` is the heartbeat detector for a microcontroller. Its
+build script uses this library, in `f64`, to compute each filter sheaf's
+extension operator $`[P\,|\,g]`$ and output map, and stores them as Q3.28
+constants with $`P`$ sparse. The device then extends the section one edge per
+sample with 32-bit integers and 64-bit accumulators: 133 multiply-accumulates
+per sample for the three sheaves, no heap, no floating point, no `unsafe`.
+The detector logic is rewritten to be causal and integer-only, confirming
+each beat about 0.2–0.4 s after it happens.
+
+```
+$ cargo run --release -p sheaf-q31 --example mitdb_q31
+integer-only streaming detector, 48 records (EC57, flutter in 207 not scored)
+  beats 109494, missed 294, false 131: Se 99.73 %, +P 99.88 %
+```
+
+The fixed-point, causal version is as accurate as the floating-point,
+zero-phase one. `embedded/firmware` runs it on real ECG stored in flash on
+QEMU's emulation of a TI LM3S6965 (Cortex-M3, 256 KB flash, 64 KB RAM). The
+firmware takes 55 KB of flash, 43 KB of it the ECG itself; the detector's
+whole state is about 3.5 KB of RAM. `embedded/check.sh`, run in CI, compares every line the emulated chip
+prints with the host build: they match bit for bit.
+
 ## Engineering
 
 ```mermaid
@@ -401,6 +610,11 @@ flowchart LR
   sheaf --> filter[filter_sheaf<br/>sections, solves]
   realization --> filter
   filter --> irregular & periodic & fault & applications
+  sparse[sparse<br/>CSR, PCG, selected inverse] --> network[network<br/>sensors × time]
+  sheaf --> network
+  wfdb[wfdb<br/>PhysioNet formats] --> qrs[qrs<br/>beat detection]
+  applications --> qrs
+  filter --> q31[embedded/sheaf-q31<br/>Q3.28, no_std] --> fw[embedded/firmware<br/>Cortex-M3]
   filter --> wasm[web/wasm<br/>C ABI] --> page[web/index.html]
 ```
 
@@ -412,7 +626,11 @@ reference, never against itself:
 - a high-accuracy RK4 integration for irregular sampling;
 - the analytic frequency response for loop gains;
 - known injected faults for fault finding, and a known clean signal for the
-  ECG demo.
+  synthetic ECG demo;
+- cardiologists' labels for real ECG, scored by the EC57 rules;
+- an independent Rauch–Tung–Striebel smoother and the classical
+  observability rank test for the network sheaf;
+- the host build of the fixed-point code for the emulated microcontroller.
 
 The property tests (`proptest`) found the most important bug in the project:
 `nalgebra`'s SVD losing four digits on one matrix (below).
@@ -433,19 +651,22 @@ The property tests (`proptest`) found the most important bug in the project:
   by Householder QR. That took it from 2.5 s to 0.11 s.
 
 **Speed.** The sheaf form is built for analysis, not to beat a hand-written
-filter loop. It is still far faster than real time:
+filter loop, but precomputing each edge's extension operator (sparse, shared
+between edges with the same maps) keeps it within 3–5 times of one:
 
 ```
 $ cargo run --release --example throughput
 1000000 samples, million samples per second (single core)
 
 filter                        difference eq.   sheaf, blocks    max diff
-Butterworth, order 2                   138.0             6.1     1.1e-15
-Butterworth, order 4                    87.1             4.0     1.8e-15
-Butterworth, order 8                    44.4             2.1     2.9e-15
+Butterworth, order 2                   141.0            27.7     1.1e-15
+Butterworth, order 4                   106.4            22.5     1.8e-15
+Butterworth, order 8                    52.2            16.4     3.1e-15
 ```
 
-That is 40–130 times faster than real time for 48 kHz audio.
+That is 340–580 times faster than real time for 48 kHz audio; the whole
+MIT-BIH database (24 hours) takes 11.5 s, or about 7 s for the integer
+version.
 
 **WebAssembly without a toolchain.** The demo's bindings (`web/wasm`) use a
 plain C ABI over shared buffers, so the browser needs no `wasm-bindgen` glue:
@@ -454,7 +675,8 @@ optional feature, so the core library builds for `wasm32` with only
 `nalgebra`.
 
 **CI** runs `rustfmt`, `clippy -D warnings`, all tests, the 2,000-filter
-verification and the WebAssembly build on every push.
+verification and the WebAssembly build on every push, and builds the
+firmware and runs it in QEMU against the host's output.
 
 ## Layout
 
@@ -469,27 +691,43 @@ verification and the WebAssembly build on every push.
 | `periodic` | cycle complexes, monodromy, periodic steady state |
 | `fault` | ℓ¹ section fitting for fault localisation |
 | `applications` | ECG clean-up, DTMF decoding, block streaming |
+| `wfdb` | PhysioNet WFDB reader: format-212 signals, annotations |
+| `qrs` | Pan–Tompkins heartbeat detection with sheaf filters, EC57 scoring |
+| `network` | sensor networks as sheaves on sensors × time, smoothing, observability, fault isolation |
+| `sparse` | CSR matrices, preconditioned conjugate gradients, block-tridiagonal selected inversion |
 | `linalg` | one-sided Jacobi SVD |
+| `embedded/sheaf-q31` | `no_std` fixed-point extension operators and a streaming integer detector |
+| `embedded/firmware` | Cortex-M3 firmware for QEMU's `lm3s6965evb`; `embedded/check.sh` |
+| `data/` | download script, attribution, committed 30 s excerpts |
 | `web/` | WebAssembly bindings (`web/wasm`) and the interactive page |
 
 ## Running
 
 ```sh
-cargo test --release                       # 33 unit tests + 4 property tests (1,200 random filters)
+cargo test --workspace --release           # 53 tests: unit, property (1,200 random filters), real data
 cargo run --release --example verify       # 2,000 random filters, all constructions
 cargo run --release --example paper_erratum
 cargo run --release --example irregular
 cargo run --release --example periodic
 cargo run --release --example fault
-cargo run --release --example real_world   # each example writes its figure to figures/
+cargo run --release --example real_world   # the plotting examples write their figure to figures/
+cargo run --release --example network
 cargo run --release --example throughput
+
+data/fetch.sh                              # MIT-BIH databases from PhysioNet (about 110 MB)
+cargo run --release --example mitdb        # all 48 records
+cargo run --release --example noise_stress
+cargo run --release -p sheaf-q31 --example mitdb_q31
+
+rustup target add thumbv7m-none-eabi       # and install qemu-system-arm
+embedded/check.sh                          # firmware in QEMU vs host, bit for bit
 ```
 
 ## Roadmap
 
-- Fixed-point (Q15/Q31) sheaves: coefficient quantisation and limit cycles seen as perturbed restriction maps.
-- Trees and general graphs: filters that branch and merge (sensor networks), with $`H^1`$ as the obstruction to merging.
-- `no_std` streaming core for microcontrollers.
+- Coefficient quantisation and limit cycles seen as perturbed restriction maps, with the consistency radius as the error bound.
+- Merging branches (graphs with cycles in time): $`H^1`$ as the obstruction to reconciling two histories.
+- A distributed solver that runs message passing on the sensors themselves instead of a central CG.
 
 ## References
 
@@ -498,7 +736,13 @@ cargo run --release --example throughput
 - J. Hansen and R. Ghrist, "Toward a spectral theory of cellular sheaves," *J. Appl. Comput. Topology* 3, 2019.
 - G. H. Golub and C. F. Van Loan, *Matrix Computations*, 4th ed., 2013 (Padé scaling and squaring; Jacobi SVD).
 - C. F. Van Loan, "Computing integrals involving the matrix exponential," *IEEE Trans. Automatic Control* 23, 1978.
+- J. Pan and W. J. Tompkins, "A real-time QRS detection algorithm," *IEEE Trans. Biomedical Engineering* 32, 230–236, 1985.
+- G. B. Moody and R. G. Mark, "The impact of the MIT-BIH Arrhythmia Database," *IEEE Eng. Med. Biol.* 20, 45–50, 2001.
+- G. B. Moody, W. E. Muldrow and R. G. Mark, "A noise stress test for arrhythmia detectors," *Computers in Cardiology* 11, 381–384, 1984.
+- A. L. Goldberger et al., "PhysioBank, PhysioToolkit, and PhysioNet," *Circulation* 101, e215–e220, 2000.
+- H. E. Rauch, F. Tung and C. T. Striebel, "Maximum likelihood estimates of linear dynamic systems," *AIAA Journal* 3, 1445–1450, 1965.
+- ANSI/AAMI EC57, *Testing and reporting performance results of cardiac rhythm and ST segment measurement algorithms*.
 
 ## License
 
-MIT
+Code: MIT. ECG data in `data/excerpt/` and the web demo: PhysioNet, ODC-By 1.0 (see `data/README.md`).
