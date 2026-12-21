@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/Samsyet/sheaf-filters/actions/workflows/ci.yml/badge.svg)](https://github.com/Samsyet/sheaf-filters/actions/workflows/ci.yml)
 
-Digital filters written as cellular sheaves, in Rust. It started as an implementation of G. Essl's paper *Topological IIR Filters Over Simplicial Topologies via Sheaves* (IEEE Signal Processing Letters, 2020), and then I kept extending it: irregular sampling, periodic signals, finding corrupted samples, sensor networks, a heartbeat detector tested on real ECG data, and a fixed-point version that runs on a microcontroller.
+This started as my project for the Digital Signal Processing course (Aug - Dec 2025), which I first did in MATLAB. This repo is the Rust version I wrote afterwards, with a lot more added.
+
+Digital filters written as cellular sheaves. The starting point was G. Essl's paper *Topological IIR Filters Over Simplicial Topologies via Sheaves* (IEEE Signal Processing Letters, 2020), and then I kept extending it: irregular sampling, periodic signals, finding corrupted samples, sensor networks, a heartbeat detector tested on real ECG data, and a fixed-point version that runs on a microcontroller.
 
 ![Interactive demo](figures/demo.gif)
 
@@ -76,13 +78,33 @@ web/build.sh && cd web && python3 -m http.server   # then open localhost:8000
 
 ## References
 
-- G. Essl, "Topological IIR Filters Over Simplicial Topologies via Sheaves," IEEE Signal Processing Letters 27, 2020.
-- M. Robinson, *Topological Signal Processing*, Springer, 2014.
-- J. Hansen and R. Ghrist, "Toward a spectral theory of cellular sheaves," J. Appl. Comput. Topology 3, 2019.
-- J. Pan and W. J. Tompkins, "A real-time QRS detection algorithm," IEEE Trans. Biomed. Eng. 32, 1985.
+Where the main ideas and methods come from:
+
+Sheaves and topological filters
+- G. Essl, "Topological IIR Filters Over Simplicial Topologies via Sheaves," IEEE Signal Processing Letters 27, 2020. (the construction this repo implements and corrects)
+- M. Robinson, *Topological Signal Processing*, Springer, 2014. (cellular sheaves for signals, the FIR sheaf)
+- J. Hansen and R. Ghrist, "Toward a spectral theory of cellular sheaves," J. Appl. Comput. Topology 3, 2019. (sheaf Laplacian)
+
+Filters
+- A. V. Oppenheim and R. W. Schafer, *Discrete-Time Signal Processing*, 3rd ed., Pearson, 2010. (direct form II, transposed forms, bilinear transform, Butterworth design)
+- R. Bristow-Johnson, "Audio EQ Cookbook." (the RBJ biquads in `lti.rs`)
+
+Numerical methods
+- G. H. Golub and C. F. Van Loan, *Matrix Computations*, 4th ed., 2013. (matrix exponential by scaling and squaring with Padé, Alg. 11.3.1; Jacobi SVD)
+- C. F. Van Loan, "Computing integrals involving the matrix exponential," IEEE Trans. Automatic Control 23, 1978. (exact per-edge discretisation for irregular sampling)
+- M. R. Hestenes, "Inversion of matrices by biorthogonalization and related results," J. SIAM 6, 1958. (one-sided Jacobi SVD)
+- Iteratively reweighted least squares for the L1 fit used in fault finding, see e.g. Å. Björck, *Numerical Methods for Least Squares Problems*, SIAM, 1996.
+- Conjugate gradients with a block-Jacobi preconditioner for the network solve, see Golub and Van Loan above.
+
+Estimation
+- H. E. Rauch, F. Tung and C. T. Striebel, "Maximum likelihood estimates of linear dynamic systems," AIAA Journal 3, 1965. (RTS smoother the network sheaf is compared against)
+
+ECG
+- J. Pan and W. J. Tompkins, "A real-time QRS detection algorithm," IEEE Trans. Biomedical Engineering 32, 1985. (the heartbeat detector)
+- ANSI/AAMI EC57, *Testing and reporting performance results of cardiac rhythm and ST segment measurement algorithms*. (scoring rules)
 - G. B. Moody and R. G. Mark, "The impact of the MIT-BIH Arrhythmia Database," IEEE Eng. Med. Biol. 20, 2001.
+- G. B. Moody, W. E. Muldrow and R. G. Mark, "A noise stress test for arrhythmia detectors," Computers in Cardiology 11, 1984. (`noise_stress` example)
 - A. L. Goldberger et al., "PhysioBank, PhysioToolkit, and PhysioNet," Circulation 101, 2000.
-- H. E. Rauch, F. Tung and C. T. Striebel, "Maximum likelihood estimates of linear dynamic systems," AIAA Journal 3, 1965.
 
 ## License
 
