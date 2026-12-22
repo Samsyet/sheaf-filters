@@ -26,7 +26,7 @@ Assigning values to every vertex so that every edge's rule holds is a *global se
 
 **Paper correction.** Two of the output maps in the paper (eq. 14 and 19) are the FIR map reused, and once the filter has feedback they don't give the paper's own difference equations. The `b0` tap has to multiply the internal sample `w = x - sum(a_j x_{N-j})`, not the raw input. I worked out the corrected map and a property test checks it on random filters. The paper's main construction is fine. `cargo run --release --example paper_erratum` shows the error with and without the fix.
 
-**Checked against the normal difference equation.** 2000 random stable filters (order 1 to 8): the sheaf versions (Essl's, direct form II, transposed DF-II, random state bases, and solving the whole graph at once) all match within about 1e-13 (2.6e-10 for random bases).
+**Checked against the normal difference equation.** 2000 random stable filters (order 1 to 8): the sheaf versions (Essl's, direct form II, transposed DF-II, random state bases, and solving the whole graph at once) all match within 5e-13 (2.6e-10 for random bases).
 
 **Irregular sampling.** A continuous-time Butterworth filter discretised separately on every edge with that edge's time step. Matches an RK4 reference to 4e-12, while pretending the samples are evenly spaced is off by 1.7.
 
@@ -34,7 +34,7 @@ Assigning values to every vertex so that every edge's rule holds is a *global se
 
 **Fault finding.** With three glitches put into a recorded input/output and an unknown starting state, an L1 fit of the section finds all three, tells whether each hit the input or the output, and gets their size.
 
-**Real ECG (MIT-BIH Arrhythmia Database).** A Pan-Tompkins heartbeat detector where every filter (band-pass, derivative, moving average) is a sheaf. `src/wfdb.rs` reads the PhysioNet file formats directly. Scored the standard way (EC57) on all 48 records, 109,494 beats: sensitivity 99.72 %, positive predictivity 99.91 %, which is in line with published results for this algorithm. `noise_stress` tests it with real electrode noise added.
+**Real ECG (MIT-BIH Arrhythmia Database).** A Pan-Tompkins heartbeat detector where every filter (band-pass, derivative, moving average) is a sheaf. `src/wfdb.rs` reads the PhysioNet file formats directly. Scored on all 48 full recordings with EC57's 150 ms matching window (ventricular flutter in record 207 left out), 109,494 beats: sensitivity 99.70 %, positive predictivity 99.91 %, which is in line with published results for this algorithm. `noise_stress` tests it with real electrode noise added.
 
 **Sensor networks.** Several sensors over time as one sheaf on sensors x time. The least-squares section matches the Kalman (RTS) smoother to 1e-11, and the sheaf also tells you if the system is observable and which sensor is biased.
 
@@ -60,6 +60,8 @@ data/                         download script and short ECG excerpts
 ```
 
 ## Running
+
+Needs a recent stable Rust (last tested on 1.97).
 
 ```bash
 cargo test --workspace --release

@@ -102,6 +102,9 @@ pub fn detect_qrs(x: &[f64], fs: f64) -> Result<QrsTrace> {
                 if let Some(c) = best {
                     spk = 0.25 * mwi[c] + 0.75 * spk;
                     rr.push(c - q);
+                    if rr.len() > 8 {
+                        rr.remove(0);
+                    }
                     qrs.push(c);
                     last_slope = slope(c);
                     last_cand = ci;
